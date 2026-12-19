@@ -204,7 +204,7 @@ body.driving .leaflet-bottom.leaflet-right .leaflet-control-zoom{display:none}
 <script>
 /* auto-update: home-screen apps keep an old copy of the page, so check for a newer version */
 {
-const APP_VERSION = '5';
+const APP_VERSION = '6';
 async function checkUpdate(){
   try {
     const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
@@ -278,15 +278,22 @@ L.control.zoom({ position: 'bottomright' }).addTo(map);
 const IEM = 'https://mesonet.agron.iastate.edu';
 let radarOn = true, playing = false, playTimer = null, frames = [], fi = 0, hrrrInit = null, hrrrApprox = false;
 const layerCache = new Map();
+let liveLayer = 'q2-hsr', liveErrs = 0;
 const tileTime = d => d.toISOString().slice(0, 16).replace(/[-:T]/g, '');
 function frameUrl(f){
-  if (f.live) return `${IEM}/cache/tile.py/1.0.0/nexrad-n0q-900913/{z}/{x}/{y}.png?v=${Math.floor(Date.now() / 300000)}`;
+  // live: NOAA MRMS quality-controlled reflectivity (filters out clear-air echoes, bugs and ground clutter)
+  if (f.live) return `${IEM}/cache/tile.py/1.0.0/${liveLayer}/{z}/{x}/{y}.png?v=${Math.floor(Date.now() / 300000)}`;
   const run = hrrrApprox ? '0' : tileTime(hrrrInit);
   return `${IEM}/cache/tile.py/1.0.0/hrrr::REFP-F${String(f.fm).padStart(4, '0')}-${run}/{z}/{x}/{y}.png`;
 }
 function layerFor(f){
   const key = f.live ? 'live' : f.fm + '@' + (hrrrApprox ? 0 : hrrrInit.getTime());
-  if (!layerCache.has(key)) layerCache.set(key, L.tileLayer(frameUrl(f), { pane: 'radar', opacity: 0, maxNativeZoom: f.live ? 10 : 8, maxZoom: 19, attribution: 'Radar &amp; HRRR forecast: <a href="https://mesonet.agron.iastate.edu/">IEM</a> / NOAA' }).addTo(map));
+  if (!layerCache.has(key)) {
+    const l = L.tileLayer(frameUrl(f), { pane: 'radar', opacity: 0, maxNativeZoom: f.live ? 10 : 8, maxZoom: 19, attribution: 'Radar &amp; HRRR forecast: <a href="https://mesonet.agron.iastate.edu/">IEM</a> / NOAA' });
+    // if the MRMS layer is unavailable, fall back to the raw NEXRAD composite
+    if (f.live) l.on('tileerror', () => { if (liveLayer === 'q2-hsr' && ++liveErrs >= 4) { liveLayer = 'nexrad-n0q'; l.setUrl(frameUrl(f)); } });
+    layerCache.set(key, l.addTo(map));
+  }
   return layerCache.get(key);
 }
 async function loadHrrr(){
