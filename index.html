@@ -215,6 +215,9 @@ body.driving .leaflet-control-zoom{display:none}
   <div class="ticks" id="ticks"></div>
   <div class="row"><button class="go" id="driveBtn" type="button">Start drive mode</button></div>
 
+  <h2>Falling on your route right now</h2>
+  <p class="hint">From the live radar. Dotted stretches on the map.</p>
+  <div id="nowList"></div>
   <h2>Weather along the way</h2>
   <p class="hint">Tap a stretch to see the radar for when you'll be there.</p>
   <div id="stretches"></div>
@@ -224,7 +227,7 @@ body.driving .leaflet-control-zoom{display:none}
   <div id="alerts"></div>
  </section>
 
- <p class="note">Live radar: NOAA MRMS. Forecast radar: NOAA HRRR model, out to 18 hours from each model run (both via Iowa Environmental Mesonet). Route forecast: Open-Meteo, in 15-minute steps for the next 26 hours, then hourly. Alerts: National Weather Service. Routing: OSRM / OpenStreetMap. Forecasts can be wrong, so check conditions and set this up before you drive, not while driving.</p>
+ <p class="note">Live radar: NOAA MRMS, which is also read along your route to show precipitation falling right now. Station reports: National Weather Service. Forecast radar: NOAA HRRR model, out to 18 hours from each model run (both via Iowa Environmental Mesonet). Route forecast: Open-Meteo, in 15-minute steps for the next 26 hours, then hourly. Alerts: National Weather Service. Routing: OSRM / OpenStreetMap. Forecasts can be wrong, so check conditions and set this up before you drive, not while driving.</p>
 </aside>
 
 <div id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetH" hidden>
@@ -276,7 +279,7 @@ body.driving .leaflet-control-zoom{display:none}
 <script>
 /* auto-update: home-screen apps keep an old copy of the page, so check for a newer version */
 {
-const APP_VERSION = '9';
+const APP_VERSION = '10';
 async function checkUpdate(){
   try {
     const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
@@ -455,6 +458,7 @@ $('radarBtn').onclick = () => {
 };
 setInterval(() => { const l = layerCache.get('live'); if (l) l.setUrl(frameUrl({ live: true })); }, 300000);
 setInterval(loadHrrr, 15 * 60000);
+setInterval(() => { if (trip && trip.wx) getRadarNow().then(() => { if (watchId == null) render(conditions(trip.depart, 0)); }); }, 5 * 60000);
 
 /* where you'll be at the radar time shown */
 const ghostIcon = L.divIcon({ className: 'ghost', iconSize: [44, 44], html: '<svg width="44" height="44" viewBox="0 0 44 44"><circle cx="22" cy="22" r="19" style="stroke:var(--ring,#000)" fill="#ffd23f" stroke-width="5"/><path d="M12 26 l3-8 h14 l3 8 v5 h-4 v-2 h-12 v2 h-4 z" fill="#000"/></svg>' });
@@ -577,6 +581,7 @@ const KINDS = {
   lrain: { c: '#2fbf55', n: 'Light rain' },
   rain:  { c: '#ffd23f', n: 'Rain' },
   hrain: { c: '#ff8a00', n: 'Heavy rain' },
+  lsnow: { c: '#8fd0ff', n: 'Light snow' },
   snow:  { c: '#4da3ff', n: 'Snow' },
   hsnow: { c: '#a06bff', n: 'Heavy snow' },
   ice:   { c: '#ff4fd8', n: 'Freezing rain / ice' },
@@ -590,13 +595,15 @@ function classify(h, i){
   let k = 'clear', sev = 0;
   if (code >= 95) { k = 'storm'; sev = 5; }
   else if ([56,57,66,67].includes(code)) { k = 'ice'; sev = 5; }
-  else if ((code >= 71 && code <= 77) || code === 85 || code === 86) { if (code === 75 || code === 86 || sn >= 0.4) { k = 'hsnow'; sev = 5; } else { k = 'snow'; sev = 4; } }
+  else if ((code >= 71 && code <= 77) || code === 85 || code === 86) { if (code === 75 || code === 86 || sn >= 0.4) { k = 'hsnow'; sev = 5; } else if (code === 71 || code === 77 || code === 85) { k = 'lsnow'; sev = 3; } else { k = 'snow'; sev = 4; } }
   else if ((code >= 51 && code <= 65) || (code >= 80 && code <= 82)) {
     if (code === 65 || code === 82 || p >= 0.3) { k = 'hrain'; sev = 4; }
     else if (code === 63 || code === 81 || p >= 0.1) { k = 'rain'; sev = 3; }
     else { k = 'lrain'; sev = 2; }
   }
   else if (code === 45 || code === 48) { k = 'fog'; sev = 2; }
+  else if (sn >= 0.01) { k = 'lsnow'; sev = 3; }            // model shows snow falling but too little for a snow code
+  else if (p >= 0.01) { k = 'lrain'; sev = 2; }
   else if (code === 2 || code === 3) { k = 'cloud'; sev = 1; }
   const wind = g >= 40;
   if (wind) { sev = Math.max(sev, 3); if (k === 'clear' || k === 'cloud') k = 'wind'; }
@@ -702,13 +709,156 @@ function classifyAt(k, ms){
   if (m) {
     const s = ms / 1000, i = Math.round((s - m.time[0]) / 900);
     if (i >= 0 && i < m.time.length && m.weather_code[i] != null) {
-      const view = { weather_code: m.weather_code, temperature_2m: m.temperature_2m, wind_gusts_10m: m.wind_gusts_10m,
+      m.view ??= { weather_code: m.weather_code, temperature_2m: m.temperature_2m, wind_gusts_10m: m.wind_gusts_10m,
         precipitation: m.precipitation.map(v => (v || 0) * 4), snowfall: m.snowfall.map(v => (v || 0) * 4),
         precipitation_probability: [] };
-      return classify(view, i);
+      return withObs(k, ms, classify(m.view, i));
     }
   }
-  return classify(h, hourIdx(h, ms));
+  return withObs(k, ms, classify(h, hourIdx(h, ms)));
+}
+/* what weather stations near the road are reporting right now beats the model for the next hour or so */
+function withObs(k, ms, c){
+  if (Math.abs(ms - Date.now()) > 75 * 60000) return c;       // reports and live radar only describe the next hour or so
+  const r = trip.rnow?.[k], o = trip.obs?.[k];
+  if (r && r.sev > c.sev) c = { ...c, k: r.k, sev: r.sev, obs: `${KINDS[r.k].n} on radar now` };
+  if (o && o.sev > c.sev) c = { ...c, k: o.k, sev: o.sev, obs: o.text };
+  return c;
+}
+
+/* ---------- actual precipitation: read the live MRMS radar image under the route ---------- */
+// GR2Analyst palette used by IEM for MRMS reflectivity: [dBZ, r, g, b]
+const RPAL = [[10,164,164,255],[11,158,158,249],[12,151,151,242],[13,145,145,236],[14,138,138,230],[15,132,132,224],[16,126,126,217],[17,119,119,211],[18,113,113,205],[19,106,106,198],[20,64,128,255],[21,61,122,242],[22,58,115,230],[23,54,109,217],[24,51,102,204],[25,48,96,192],[26,45,90,179],[27,42,83,166],[28,38,77,153],[29,35,70,141],[30,32,64,128],[31,0,242,0],[32,0,230,0],[33,0,217,0],[34,0,204,0],[35,0,192,0],[36,0,179,0],[37,0,166,0],[38,0,153,0],[39,0,141,0],[40,0,128,0],[41,255,242,0],[42,255,230,0],[43,255,217,0],[44,255,204,0],[45,255,192,0],[46,255,179,0],[47,255,166,0],[48,255,153,0],[49,255,141,0],[50,255,0,0],[51,245,0,0],[52,236,0,0],[53,227,0,0],[54,217,0,0],[55,207,0,0],[56,198,0,0],[57,189,0,0],[58,179,0,0],[59,170,0,0],[60,255,0,255],[61,242,0,242],[62,230,0,230],[63,217,0,217],[64,204,0,204],[65,192,0,192],[66,179,0,179],[67,166,0,166],[68,153,0,153],[69,141,0,141],[70,255,255,255],[71,242,242,242],[72,230,230,230],[73,217,217,217],[74,204,204,204],[75,192,192,192]];
+const tileData = new Map();
+function tilePix(lat, lon, z){
+  const n = 2 ** z, x = (lon + 180) / 360 * n, lr = lat * Math.PI / 180;
+  const y = (1 - Math.log(Math.tan(lr) + 1 / Math.cos(lr)) / Math.PI) / 2 * n;
+  return { tx: Math.floor(x), ty: Math.floor(y), px: Math.floor((x % 1) * 256), py: Math.floor((y % 1) * 256) };
+}
+function loadTile(z, tx, ty, v){
+  const key = `${liveLayer}/${z}/${tx}/${ty}/${v}`;
+  if (!tileData.has(key)) tileData.set(key, new Promise(ok => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try { const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0); ok(g.getImageData(0, 0, 256, 256).data); }
+      catch { ok(null); }
+    };
+    img.onerror = () => ok(null);
+    img.src = `${IEM}/cache/tile.py/1.0.0/${liveLayer}/${z}/${tx}/${ty}.png?v=${v}`;
+  }));
+  return tileData.get(key);
+}
+function pixDbz(d, px, py){
+  let best = 0;
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {      // look at a small block so thin bands aren't missed
+    const x = Math.min(255, Math.max(0, px + dx)), y = Math.min(255, Math.max(0, py + dy)), i = (y * 256 + x) * 4;
+    if (d[i + 3] < 100) continue;
+    const r = d[i], g = d[i + 1], b = d[i + 2];
+    if (r === g && g === b && r > 120) continue;                            // grey = no data
+    let m = 1e9, z = 0;
+    for (const [dbz, R, G, B] of RPAL) { const e = (r - R) ** 2 + (g - G) ** 2 + (b - B) ** 2; if (e < m) { m = e; z = dbz; } }
+    if (m < 2500 && z > best) best = z;
+  }
+  return best;
+}
+function radarKind(dbz, temp){
+  if (temp != null && temp <= 33) return dbz >= 30 ? { k: 'hsnow', sev: 5 } : dbz >= 20 ? { k: 'snow', sev: 4 } : dbz >= 10 ? { k: 'lsnow', sev: 3 } : null;
+  return dbz >= 50 ? { k: 'storm', sev: 5 } : dbz >= 40 ? { k: 'hrain', sev: 4 } : dbz >= 30 ? { k: 'rain', sev: 3 } : dbz >= 18 ? { k: 'lrain', sev: 2 } : null;
+}
+async function getRadarNow(){
+  const z = 8, v = Math.floor(Date.now() / 300000), C = trip.coords, S = trip.samples;
+  const max = S.map(() => 0);
+  const pts = [];
+  for (let k = 0, next = 0; k < S.length - 1; k++)
+    for (let i = S[k].idx; i <= S[k + 1].idx; i++) if (trip.cumD[i] >= next) { pts.push({ k, i }); next = trip.cumD[i] + 2 * MI; }
+  const tiles = new Map();
+  for (const p of pts) { p.t = tilePix(C[p.i][0], C[p.i][1], z); const key = p.t.tx + '/' + p.t.ty; if (!tiles.has(key)) tiles.set(key, loadTile(z, p.t.tx, p.t.ty, v)); }
+  let ok = 0;
+  for (const p of pts) {
+    const d = await tiles.get(p.t.tx + '/' + p.t.ty);
+    if (!d) continue;
+    ok++;
+    max[p.k] = Math.max(max[p.k], pixDbz(d, p.t.px, p.t.py));
+  }
+  if (!ok) return;                                                           // radar couldn't be read: keep the forecast
+  trip.rnow = max.map((dbz, k) => {
+    const h = trip.wx[k], temp = h ? h.temperature_2m[hourIdx(h, Date.now()) ?? 0] : null;
+    let r = radarKind(dbz, temp);
+    const o = trip.obs?.[k];
+    if (r && o && /snow/.test(o.k) !== /snow/.test(r.k)) r = /snow/.test(o.k) ? radarKind(dbz, 30) : radarKind(dbz, 40);   // station says otherwise about rain vs snow
+    return r ? { ...r, dbz } : null;
+  });
+  trip.rnowAt = Date.now();
+}
+function renderNow(){
+  const box = $('nowList');
+  const S = trip.samples, groups = [];
+  (trip.rnow || []).forEach((r, k) => {
+    if (!r || k >= S.length - 1) return;
+    const g = groups[groups.length - 1];
+    if (g && g.k === r.k && g.endK === k - 1) g.endK = k; else groups.push({ k: r.k, startK: k, endK: k });
+  });
+  if (!trip.rnowAt) { box.innerHTML = '<p class="hint">Checking the live radar…</p>'; return; }
+  box.innerHTML = groups.length ? groups.map(g => {
+    const a = S[g.startK], b = S[g.endK + 1], reach = trip.depart + a.t * 1000;
+    return `<div class="stretch" data-k="${g.startK}"><span class="dot" style="background:${KINDS[g.k].c}"></span><div><b>${esc(KINDS[g.k].n)} falling now</b><small>Mile ${mi(a.d)}–${mi(b.d)} · you'd reach it around ${esc(fmtT(new Date(reach)))}</small></div><span class="t"></span></div>`;
+  }).join('') : '<p class="hint">No precipitation on the radar along your route right now.</p>';
+  [...box.querySelectorAll('.stretch')].forEach(el => el.onclick = () => {
+    const g = groups.find(x => x.startK === +el.dataset.k);
+    map.fitBounds(L.latLngBounds(trip.coords.slice(S[g.startK].idx, S[g.endK + 1].idx + 1)), { padding: [40, 40] });
+    jumpTo(Date.now());
+  });
+}
+function obsKind(p){
+  const pw = p.presentWeather || [], text = p.textDescription || '';
+  let best = null;
+  const put = (k, sev) => { if (!best || sev > best.sev) best = { k, sev }; };
+  for (const w of pw) {
+    const x = w.weather || '', hv = w.intensity === 'heavy', lt = w.intensity === 'light';
+    if (x === 'thunderstorms') put('storm', 5);
+    else if (/freezing|ice_pellets/.test(x)) put('ice', 5);
+    else if (/snow|ice_crystals/.test(x)) hv ? put('hsnow', 5) : lt ? put('lsnow', 3) : put('snow', 4);
+    else if (x === 'rain') hv ? put('hrain', 4) : lt ? put('lrain', 2) : put('rain', 3);
+    else if (x === 'drizzle') put('lrain', 2);
+    else if (x === 'fog_mist' && /fog/i.test(text)) put('fog', 2);
+  }
+  if (!best) {
+    if (/thunder/i.test(text)) put('storm', 5);
+    else if (/freezing|sleet|ice pellets/i.test(text)) put('ice', 5);
+    else if (/heavy snow/i.test(text)) put('hsnow', 5);
+    else if (/light snow|flurr/i.test(text)) put('lsnow', 3);
+    else if (/snow/i.test(text)) put('snow', 4);
+    else if (/heavy rain/i.test(text)) put('hrain', 4);
+    else if (/light rain|drizzle/i.test(text)) put('lrain', 2);
+    else if (/rain|showers/i.test(text)) put('rain', 3);
+    else if (/\bfog\b/i.test(text)) put('fog', 2);
+  }
+  return best;
+}
+// latest NWS station reports for the next ~2.5 hours of road from route time fromT
+async function getObs(fromT){
+  const near = trip.samples.map((s, k) => ({ s, k })).filter(x => x.s.t >= fromT - 600 && x.s.t <= fromT + 2.5 * 3600);
+  const pts = near.filter((_, i) => i % 3 === 0).slice(0, 8);
+  const found = [];
+  await Promise.all(pts.map(async ({ s }) => {
+    try {
+      const g = await (await fetch(`https://api.weather.gov/points/${s.lat.toFixed(4)},${s.lon.toFixed(4)}`)).json();
+      const st = await (await fetch(g.properties.observationStations)).json();
+      const id = st.features?.[0]?.properties?.stationIdentifier;
+      if (!id) return;
+      const o = (await (await fetch(`https://api.weather.gov/stations/${id}/observations/latest`)).json()).properties;
+      if (!o || Date.now() - new Date(o.timestamp) > 90 * 60000) return;     // only fresh reports
+      const kd = obsKind(o);
+      found.push({ d: s.d, id, text: o.textDescription || '', ...(kd || { k: 'clear', sev: 0 }) });
+    } catch {}
+  }));
+  const obs = trip.obs || trip.samples.map(() => null);
+  for (const { s, k } of near) {
+    const o = found.filter(f => Math.abs(f.d - s.d) < 30 * MI).sort((a, b) => Math.abs(a.d - s.d) - Math.abs(b.d - s.d))[0];
+    obs[k] = o && o.sev >= 2 ? { k: o.k, sev: o.sev, text: `${o.text || KINDS[o.k].n} reported at ${o.id}` } : null;
+  }
+  trip.obs = obs; trip.obsAt = Date.now();
 }
 /* conditions for each sample, given when we are at route time refT */
 function conditions(baseMs, refT){
@@ -730,15 +880,30 @@ function drawRoute(cs, fromK = 0){
       .bindPopup(() => popupHtml(worst))
       .addTo(routeLayer);
   }
+  // precipitation on the radar right now, anywhere on the route: dotted overlay + label
+  if (trip.rnow) {
+    let run = null;
+    const flush = () => { if (!run) return; const seg = C.slice(trip.samples[run.a].idx, trip.samples[run.b + 1].idx + 1);
+      L.polyline(seg, { color: '#000', weight: 7, dashArray: '1 12', lineCap: 'round', opacity: .55, interactive: false }).addTo(routeLayer);
+      L.polyline(seg, { color: KINDS[run.k].c, weight: 5, dashArray: '1 12', lineCap: 'round', interactive: false }).addTo(routeLayer);
+      L.tooltip({ permanent: true, direction: 'left', offset: [-12, 0], className: 'wxtag', interactive: false }).setLatLng(C[Math.floor((trip.samples[run.a].idx + trip.samples[run.b + 1].idx) / 2)])
+        .setContent(`<i style="background:${KINDS[run.k].c}"></i>${esc(KINDS[run.k].n)} now`).addTo(routeLayer); run = null; };
+    for (let k = fromK; k < trip.samples.length - 1; k++) {
+      const r = trip.rnow[k];
+      if (r && run && run.k === r.k && run.b === k - 1) run.b = k;
+      else { flush(); if (r) run = { k: r.k, a: k, b: k }; }
+    }
+    flush();
+  }
   // label each weather stretch right on the map (the worst six, to keep it readable)
   stretches(cs, fromK).filter(x => x.start.sev >= 2).sort((a, b) => b.start.sev - a.start.sev).slice(0, 6).forEach(x => {
     const ll = C[Math.floor((x.start.s.idx + x.end.s.idx) / 2)];
     L.tooltip({ permanent: true, direction: 'right', offset: [12, 0], className: 'wxtag', interactive: false })
-      .setLatLng(ll).setContent(`<i style="background:${KINDS[x.k].c}"></i>${esc(KINDS[x.k].n)} · ${esc(fmtT(new Date(x.start.eta)))}`).addTo(routeLayer);
+      .setLatLng(ll).setContent(`<i style="background:${KINDS[x.k].c}"></i>${esc(KINDS[x.k].n)} · ${x.start.obs ? 'reported now' : esc(fmtT(new Date(x.start.eta)))}`).addTo(routeLayer);
   });
 }
 function popupHtml(c){
-  return `<b>${esc(KINDS[c.k].n)}${c.wind ? ' · gusty' : ''}</b><br>Mile ${mi(c.s.d)} · ${esc(fmtT(new Date(c.eta)))}` +
+  return `<b>${esc(KINDS[c.k].n)}${c.wind ? ' · gusty' : ''}</b><br>${c.obs ? esc(c.obs) + '<br>' : ''}Mile ${mi(c.s.d)} · ${esc(fmtT(new Date(c.eta)))}` +
     (c.temp != null ? `<br>${c.temp}°F` + (c.prob != null ? ` · ${c.prob}% chance of precip` : '') + (c.gust ? ` · gusts ${c.gust} mph` : '') : '');
 }
 
@@ -791,6 +956,7 @@ function render(cs){
     jumpTo(x.start.eta);
   });
   drawRoute(cs);
+  renderNow();
   updateTripChip();
   if (frames.length) showFrame(fi);
 }
@@ -812,7 +978,7 @@ function tripWeather(baseMs){
   return { sc: missing ? null : sc, worst, byKind };
 }
 function score(baseMs){ return tripWeather(baseMs).sc; }
-const RANK = ['storm', 'ice', 'hsnow', 'snow', 'hrain', 'rain', 'wind', 'lrain', 'fog'];
+const RANK = ['storm', 'ice', 'hsnow', 'snow', 'hrain', 'lsnow', 'rain', 'wind', 'lrain', 'fog'];
 const NAME = k => KINDS[k].n.toLowerCase();
 function weatherWords(byKind){
   const parts = Object.entries(byKind).filter(([, t]) => t >= 300)
@@ -907,6 +1073,9 @@ async function plan(e){
     msg('');
     store.set('last', { from: a, to: b });
     getAlerts(trip.samples).then(renderAlerts);
+    const planned = trip;
+    const refresh = () => { if (trip === planned && watchId == null) { render(conditions(trip.depart, 0)); renderBest(); } };
+    getObs(0).then(() => getRadarNow()).then(refresh);
     $('side').scrollTo({ top: 0, behavior: 'smooth' });
     $('routeTxt').textContent = `${a.label} → ${b.label}`;
     closeSheet();
@@ -953,6 +1122,7 @@ function onFix(p){
 }
 async function updateAhead(){
   lastDraw = Date.now();
+  if (!trip.obsAt || Date.now() - trip.obsAt > 10 * 60000) getObs(trip.cumT[curIdx]).then(() => getRadarNow()).catch(() => {});
   if (Date.now() - trip.wxAt > 15 * 60000) { try { [trip.wx, trip.wq] = await Promise.all([getWeather(trip.samples), getWeather15(trip.samples)]); trip.wxAt = Date.now(); } catch {} }
   const t0 = trip.cumT[curIdx], d0 = trip.cumD[curIdx];
   const cs = conditions(Date.now(), t0);
