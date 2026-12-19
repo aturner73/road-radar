@@ -99,6 +99,7 @@ body.driving #tbar{bottom:calc(76px + env(safe-area-inset-bottom))}
 .me{width:28px;height:28px}
 .me svg{display:block;transition:transform .3s}
 .leaflet-container{font:13px Inter,sans-serif;background:var(--bg)}
+.osm-dark .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9) grayscale(.6)}
 .leaflet-bar a{background:var(--glass);color:var(--ink);border-color:var(--line)}
 .leaflet-popup-content-wrapper,.leaflet-popup-tip{background:var(--panel);color:var(--ink)}
 .leaflet-popup-content b{font-size:15px}
@@ -204,15 +205,27 @@ map.createPane('radar').style.zIndex = 350;
 map.createPane('alertsP').style.zIndex = 360;
 map.createPane('labels').style.zIndex = 390;
 map.getPane('labels').style.pointerEvents = 'none';
-const carto = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>';
+const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_';
+const esriAttr = 'Map &copy; <a href="https://www.esri.com/">Esri</a>, HERE, Garmin, &copy; OpenStreetMap contributors';
+const osmAttr = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+let baseSrc = 'esri', tileErrs = 0;
 const darkQ = matchMedia('(prefers-color-scheme: dark)');
 const isDark = () => darkQ.matches;
-const baseTiles = L.tileLayer('', { subdomains: 'abcd', maxZoom: 19, attribution: carto }).addTo(map);
-const labelTiles = L.tileLayer('', { subdomains: 'abcd', maxZoom: 19, pane: 'labels' }).addTo(map);
+const baseTiles = L.tileLayer('', { maxNativeZoom: 16, maxZoom: 19, attribution: esriAttr }).addTo(map);
+const labelTiles = L.tileLayer('', { maxNativeZoom: 16, maxZoom: 19, pane: 'labels' }).addTo(map);
+// if the Esri tiles fail to load, fall back to standard OpenStreetMap tiles (darkened by CSS in dark mode)
+baseTiles.on('tileerror', () => {
+  if (baseSrc !== 'esri' || ++tileErrs < 6) return;
+  baseSrc = 'osm'; map.attributionControl.removeAttribution(esriAttr); baseTiles.options.attribution = osmAttr;
+  map.attributionControl.addAttribution(osmAttr); baseTiles.options.maxNativeZoom = 19; map.removeLayer(labelTiles); applyTheme();
+});
 function applyTheme(){
-  const v = isDark() ? 'dark' : 'light';
-  baseTiles.setUrl(`https://{s}.basemaps.cartocdn.com/${v}_nolabels/{z}/{x}/{y}{r}.png`);
-  labelTiles.setUrl(`https://{s}.basemaps.cartocdn.com/${v}_only_labels/{z}/{x}/{y}{r}.png`);
+  const g = isDark() ? 'Dark' : 'Light';
+  if (baseSrc === 'esri') {
+    baseTiles.setUrl(`${ESRI}${g}_Gray_Base/MapServer/tile/{z}/{y}/{x}`);
+    labelTiles.setUrl(`${ESRI}${g}_Gray_Reference/MapServer/tile/{z}/{y}/{x}`);
+  } else baseTiles.setUrl('https://tile.openstreetmap.org/{z}/{x}/{y}.png');
+  map.getContainer().classList.toggle('osm-dark', baseSrc === 'osm' && isDark());
   try {   // KINDS and trip are defined further down; on first call this simply skips
     KINDS.clear.c = isDark() ? '#cfe3f7' : '#5a86b8';
     KINDS.none.c = isDark() ? '#3a3a3a' : '#b8b6b0';
