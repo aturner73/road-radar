@@ -1,0 +1,799 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Road Radar</title>
+<meta name="claude:search" content="A driving weather app that combines live and forecast (future) weather radar for the next 18 hours with road-trip route planning. Enter a start and destination to see the route colored by the forecast at the hour you will reach each stretch, a timeline slider that shows the forecast radar alongside where you will be at that time, a best-departure-time chart, and National Weather Service alerts. A dark, full-screen map with a drive mode that follows your GPS and warns about weather ahead, like a mix of a weather radar app and a navigation app.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f0efeb">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#000000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Road Radar">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700;800&family=Inter:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+:root{color-scheme:light dark;
+ --bg:light-dark(#f0efeb,#000);--panel:light-dark(#faf9f7,#0a0a0a);--panel2:light-dark(#fff,#141414);
+ --line:light-dark(#dedcd6,#262626);--ink:light-dark(#1f1f1e,#f2f2f2);--mute:light-dark(#6b6a66,#9a9a9a);
+ --glass:light-dark(rgba(250,249,247,.94),rgba(0,0,0,.86));--acc:#ffd23f;--accText:light-dark(#8a6400,#ffd23f);
+ --bad:#ff2d55;--sky:light-dark(#1d6fd6,#8fd3ff);--alert:light-dark(#fde8ec,#2a0d15);--alertText:light-dark(#9d1b37,#ffc2cf);--grip:light-dark(#c9c7c0,#3a3a3a)}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.45 Inter,system-ui,sans-serif;overflow:hidden;display:grid;grid-template-columns:400px minmax(0,1fr);grid-template-rows:100%}
+h1,h2{font-family:"Inter Tight",Inter,sans-serif;margin:0;line-height:1.05}
+h1{font-size:28px;font-weight:800}
+h2{font-size:17px;font-weight:700;margin:22px 0 10px}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;border:0;border-radius:12px;min-height:44px;padding:0 16px;background:var(--line);font-weight:600}
+button:focus-visible,input:focus-visible{outline:3px solid var(--sky);outline-offset:2px}
+button.go{background:var(--acc);color:#141000}
+button[disabled]{opacity:.5;cursor:default}
+#side{background:var(--panel);overflow-y:auto;padding:20px max(16px,env(safe-area-inset-left)) 28px 18px;border-right:1px solid var(--line);z-index:5}
+#map{height:100%;background:var(--bg)}
+.brand{display:flex;align-items:center;gap:10px;margin-bottom:16px}
+.brand svg{flex:none}
+.brand p{margin:2px 0 0;color:var(--mute);font-size:14px}
+label{display:block;font-size:13px;color:var(--mute);margin:10px 0 4px}
+.field{position:relative;display:flex;gap:6px}
+.field input{flex:1}
+input{width:100%;min-height:44px;font-size:16px;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:0 12px}
+.field button{padding:0 12px;flex:none}
+.sug{position:absolute;left:0;right:0;top:100%;margin:4px 0 0;padding:4px;list-style:none;background:var(--panel2);border:1px solid var(--line);border-radius:12px;z-index:20;display:none}
+.sug li{padding:10px;border-radius:8px;cursor:pointer;font-size:15px}
+.sug li small{color:var(--mute);display:block;font-size:13px}
+.sug li:hover,.sug li.on{background:var(--line)}
+.row{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
+.row>*{flex:1}
+#msg{font-size:14px;color:var(--mute);margin:10px 0 0;min-height:20px}
+#msg.err{color:#ff8fa3}
+#sum{display:none}
+.trip{display:flex;gap:18px;flex-wrap:wrap;margin:18px 0 4px}
+.trip b{display:block;font:700 26px/1.05 "Inter Tight",sans-serif}
+.trip span{font-size:13px;color:var(--mute)}
+.verdict{font:700 20px/1.2 "Inter Tight",sans-serif;margin:14px 0 0}
+.strip{display:flex;height:22px;border-radius:7px;overflow:hidden;margin-top:12px;background:var(--line)}
+.strip i{display:block;height:100%}
+.ticks{display:flex;justify-content:space-between;font-size:13px;color:var(--mute);margin-top:4px}
+.stretch{display:grid;grid-template-columns:14px minmax(0,1fr) auto;gap:10px;padding:10px 0;border-bottom:1px solid var(--line);align-items:start;cursor:pointer}
+.stretch .dot{width:14px;height:14px;border-radius:50%;margin-top:4px}
+.stretch b{font-weight:600}
+.stretch small{display:block;color:var(--mute);font-size:13px}
+.stretch .t{text-align:right;font-size:14px;color:var(--mute);white-space:nowrap}
+.best{display:flex;gap:4px;align-items:flex-end;height:110px;margin-top:8px}
+.best button{flex:1;padding:0;min-height:0;border-radius:6px 6px 0 0;background:var(--line);position:relative}
+.best button.pick{background:var(--acc)}
+.best button.cur{outline:2px solid var(--sky)}
+.bl{display:flex;gap:4px;font-size:12px;color:var(--mute)}
+.bl span{flex:1;text-align:center;white-space:nowrap;overflow:hidden}
+#bestTxt{font-size:15px;margin:8px 0 0}
+.alert{padding:10px 12px;border-radius:10px;background:var(--alert);border-left:0;margin-bottom:8px}
+.alert b{display:block}
+.alert small{color:var(--alertText);font-size:13px}
+.hint{margin:-4px 0 6px;font-size:14px;color:var(--mute)}
+.note{font-size:13px;color:var(--mute);margin-top:22px}
+.note a{color:var(--sky)}
+/* map chrome */
+.mapui{position:absolute;z-index:1000;display:flex;gap:8px}
+#radarUi{right:max(12px,env(safe-area-inset-right));top:max(12px,env(safe-area-inset-top));flex-direction:column;align-items:flex-end}
+.chip{background:var(--glass);border:1px solid var(--line);border-radius:12px;padding:6px 12px;font-size:14px;backdrop-filter:blur(6px)}
+#radarUi button{background:var(--glass);border:1px solid var(--line)}
+#radarUi button.on{border-color:var(--sky);color:var(--sky)}
+#ahead{left:50%;transform:translateX(-50%);top:max(12px,env(safe-area-inset-top));display:none;max-width:min(92%,520px);padding:12px 16px;border-radius:14px;font:700 19px/1.25 "Inter Tight",sans-serif;background:var(--glass);border:2px solid var(--acc);text-align:center}
+#ahead small{display:block;font:500 14px Inter,sans-serif;color:var(--mute);margin-top:2px}
+#tbar{left:50%;transform:translateX(-50%);bottom:max(14px,env(safe-area-inset-bottom));width:min(calc(100% - 90px),620px);align-items:center;background:var(--glass);border:1px solid var(--line);border-radius:16px;padding:8px 12px;gap:12px}
+#tbar #playBtn{background:var(--acc);color:#141000;flex:none;width:72px}
+.tmid{flex:1}
+.tl{display:flex;justify-content:space-between;gap:8px;font-size:15px}
+.tl span{color:var(--accText);font-size:14px;white-space:nowrap}
+#tSlider{width:100%;min-height:28px;padding:0;border:0;background:none;accent-color:var(--acc)}
+#tSub{display:block;color:var(--mute);font-size:13px}
+body.driving #tbar{bottom:calc(76px + env(safe-area-inset-bottom))}
+#driveBar{left:50%;transform:translateX(-50%);bottom:max(16px,env(safe-area-inset-bottom));display:none}
+#driveBar button{white-space:nowrap;background:var(--glass);border:1px solid var(--line)}
+.me{width:28px;height:28px}
+.me svg{display:block;transition:transform .3s}
+.leaflet-container{font:13px Inter,sans-serif;background:var(--bg)}
+.leaflet-bar a{background:var(--glass);color:var(--ink);border-color:var(--line)}
+.leaflet-popup-content-wrapper,.leaflet-popup-tip{background:var(--panel);color:var(--ink)}
+.leaflet-popup-content b{font-size:15px}
+.leaflet-control-attribution{background:var(--glass)!important;color:var(--mute)!important}
+.leaflet-control-attribution a{color:var(--ink)!important}
+.mapwrap{position:relative;height:100%}
+#toggle{display:none}
+body.driving #side{display:none}
+body.driving{grid-template-columns:minmax(0,1fr)}
+body.driving #driveBar,body.driving #ahead.show{display:flex}
+body.driving #ahead.show{display:block}
+body.driving #radarUi{top:auto;bottom:calc(170px + env(safe-area-inset-bottom));right:max(12px,env(safe-area-inset-right))}
+body.driving .leaflet-bottom.leaflet-right .leaflet-control-zoom{display:none}
+@media (max-width:820px){
+ body{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto}
+ .mapwrap{grid-row:1}
+ #side{grid-row:2;max-height:52vh;border-right:0;border-top:1px solid var(--line);border-radius:18px 18px 0 0;padding-bottom:max(20px,env(safe-area-inset-bottom))}
+ #side.min{max-height:150px}
+ #tbar{left:8px;right:8px;width:auto;transform:none;bottom:26px;padding:6px 10px;gap:10px}
+ #tbar #playBtn{width:60px}
+ #tSub{display:none}
+ .leaflet-control-zoom{display:none}
+ #toggle{display:block;width:44px;height:5px;min-height:5px;padding:0;margin:-8px auto 12px;background:var(--grip);border-radius:3px}
+ body.driving{grid-template-rows:100%}
+}
+@media (prefers-reduced-motion:reduce){.me svg{transition:none}}
+</style>
+</head>
+<body>
+<aside id="side">
+ <button id="toggle" aria-label="Expand or collapse panel"></button>
+ <div class="brand">
+  <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="19" style="fill:var(--line)"/><path d="M6 30 Q20 4 34 30" fill="none" stroke="#ffd23f" stroke-width="3.5" stroke-linecap="round"/><circle cx="24" cy="15" r="6" fill="#4da3ff" opacity=".85"/><circle cx="16" cy="20" r="4" fill="#ff8a00" opacity=".9"/></svg>
+  <div><h1>Road Radar</h1><p>Forecast radar for the hours ahead, matched to where you'll be</p></div>
+ </div>
+ <form id="plan" autocomplete="off">
+  <label for="from">Start</label>
+  <div class="field"><input id="from" placeholder="City, address or place" required><button type="button" id="here" title="Use my location">Me</button><ul class="sug" id="fromSug"></ul></div>
+  <label for="to">Destination</label>
+  <div class="field"><input id="to" placeholder="Where are you headed?" required><ul class="sug" id="toSug"></ul></div>
+  <label for="when">Departure (leave blank for now)</label>
+  <input id="when" type="datetime-local">
+  <div class="row"><button class="go" type="submit" id="goBtn">Check my route</button></div>
+  <p id="msg"></p>
+ </form>
+
+ <section id="sum">
+  <div class="trip"><div><b id="sDist"></b><span>distance</span></div><div><b id="sTime"></b><span>driving time</span></div><div><b id="sArr"></b><span>arrival</span></div></div>
+  <p class="verdict" id="verdict"></p>
+  <div class="strip" id="strip"></div>
+  <div class="ticks" id="ticks"></div>
+  <div class="row"><button class="go" id="driveBtn" type="button">Start drive mode</button></div>
+
+  <h2>Weather along the way</h2>
+  <p class="hint">Tap a stretch to see the forecast radar for when you'll be there.</p>
+  <div id="stretches"></div>
+
+  <h2>Best time to leave</h2>
+  <div class="best" id="best"></div>
+  <div class="bl" id="bestL"></div>
+  <p id="bestTxt"></p>
+
+  <h2 id="alertsH">Weather alerts on your route</h2>
+  <div id="alerts"></div>
+ </section>
+
+ <p class="note">Live radar: NWS NEXRAD. Forecast radar: NOAA HRRR model, out to 18 hours from each model run (both via Iowa Environmental Mesonet). Route forecast: Open-Meteo, in 15-minute steps for the next 26 hours, then hourly. Alerts: National Weather Service. Routing: OSRM / OpenStreetMap. Forecasts can be wrong, so check conditions and set this up before you drive, not while driving.</p>
+</aside>
+
+<div class="mapwrap">
+ <div id="map"></div>
+ <div class="mapui" id="radarUi">
+  <button id="radarBtn" class="on" type="button">Radar on</button>
+ </div>
+ <div class="mapui" id="tbar">
+  <button id="playBtn" type="button" aria-label="Play forecast">Play</button>
+  <div class="tmid"><div class="tl"><b id="tLabel">Now · live radar</b><span id="tWhere"></span></div>
+  <input id="tSlider" type="range" min="0" max="0" value="0" aria-label="Radar time">
+  <small id="tSub">Loading forecast radar…</small></div>
+ </div>
+ <div class="mapui" id="ahead"></div>
+ <div class="mapui" id="driveBar">
+  <button id="recenter" type="button">Recenter</button>
+  <button id="reroute" type="button" style="display:none">Reroute</button>
+  <button id="exitDrive" type="button">End drive</button>
+ </div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const MI = 1609.344;
+const store = {
+  get(k){ try { return JSON.parse(localStorage.getItem('rr.' + k)); } catch { return null; } },
+  set(k, v){ try { localStorage.setItem('rr.' + k, JSON.stringify(v)); } catch {} }
+};
+
+/* ---------- map ---------- */
+const map = L.map('map', { zoomControl: false, attributionControl: true }).setView([39.5, -98.35], 4);
+map.createPane('radar').style.zIndex = 350;
+map.createPane('alertsP').style.zIndex = 360;
+map.createPane('labels').style.zIndex = 390;
+map.getPane('labels').style.pointerEvents = 'none';
+const carto = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>';
+const darkQ = matchMedia('(prefers-color-scheme: dark)');
+const isDark = () => darkQ.matches;
+const baseTiles = L.tileLayer('', { subdomains: 'abcd', maxZoom: 19, attribution: carto }).addTo(map);
+const labelTiles = L.tileLayer('', { subdomains: 'abcd', maxZoom: 19, pane: 'labels' }).addTo(map);
+function applyTheme(){
+  const v = isDark() ? 'dark' : 'light';
+  baseTiles.setUrl(`https://{s}.basemaps.cartocdn.com/${v}_nolabels/{z}/{x}/{y}{r}.png`);
+  labelTiles.setUrl(`https://{s}.basemaps.cartocdn.com/${v}_only_labels/{z}/{x}/{y}{r}.png`);
+  try {   // KINDS and trip are defined further down; on first call this simply skips
+    KINDS.clear.c = isDark() ? '#cfe3f7' : '#5a86b8';
+    KINDS.none.c = isDark() ? '#3a3a3a' : '#b8b6b0';
+    if (trip) watchId != null ? updateAhead() : render(conditions(trip.depart, 0));
+  } catch {}
+}
+applyTheme();
+darkQ.addEventListener('change', applyTheme);
+L.control.zoom({ position: 'bottomright' }).addTo(map);
+
+/* ---------- radar: live now + HRRR forecast radar (precip type), 15-min steps to 18 h ---------- */
+const IEM = 'https://mesonet.agron.iastate.edu';
+let radarOn = true, playing = false, playTimer = null, frames = [], fi = 0, hrrrInit = null, hrrrApprox = false;
+const layerCache = new Map();
+const tileTime = d => d.toISOString().slice(0, 16).replace(/[-:T]/g, '');
+function frameUrl(f){
+  if (f.live) return `${IEM}/cache/tile.py/1.0.0/nexrad-n0q-900913/{z}/{x}/{y}.png?v=${Math.floor(Date.now() / 300000)}`;
+  const run = hrrrApprox ? '0' : tileTime(hrrrInit);
+  return `${IEM}/cache/tile.py/1.0.0/hrrr::REFP-F${String(f.fm).padStart(4, '0')}-${run}/{z}/{x}/{y}.png`;
+}
+function layerFor(f){
+  const key = f.live ? 'live' : f.fm + '@' + (hrrrApprox ? 0 : hrrrInit.getTime());
+  if (!layerCache.has(key)) layerCache.set(key, L.tileLayer(frameUrl(f), { pane: 'radar', opacity: 0, maxNativeZoom: f.live ? 10 : 8, maxZoom: 19, attribution: 'Radar &amp; HRRR forecast: <a href="https://mesonet.agron.iastate.edu/">IEM</a> / NOAA' }).addTo(map));
+  return layerCache.get(key);
+}
+async function loadHrrr(){
+  try {
+    const r = await fetch(`${IEM}/data/gis/images/4326/hrrr/refp_1080.json`, { cache: 'no-store' });
+    const j = await r.json();
+    hrrrInit = new Date(j.model_init_utc); hrrrApprox = false;
+    if (isNaN(hrrrInit)) throw 0;
+  } catch {
+    // run time unknown: use "latest run" tiles; HRRR is usually online about 2 h after its start time
+    hrrrInit = new Date(Math.floor((Date.now() - 2 * 3600e3) / 3600e3) * 3600e3); hrrrApprox = true;
+  }
+  buildFrames();
+}
+function buildFrames(){
+  const now = Date.now(), keepT = frames[fi]?.t;
+  frames = [{ live: true, t: now }];
+  for (let fm = 0; fm <= 1080; fm += 15) {
+    const t = hrrrInit.getTime() + fm * 60000;
+    if (t > now + 7 * 60000) frames.push({ fm, t });
+  }
+  layerCache.forEach((l, k) => { if (k !== 'live' && !frames.some(f => k === f.fm + '@' + (hrrrApprox ? 0 : hrrrInit.getTime()))) { map.removeLayer(l); layerCache.delete(k); } });
+  $('tSlider').max = frames.length - 1;
+  fi = keepT ? nearestFrame(keepT) : 0;
+  showFrame(fi);
+}
+function nearestFrame(t){
+  let b = 0;
+  frames.forEach((f, i) => { if (Math.abs(f.t - t) < Math.abs(frames[b].t - t)) b = i; });
+  return b;
+}
+function showFrame(i){
+  fi = Math.max(0, Math.min(frames.length - 1, i));
+  const f = frames[fi];
+  if (!f) return;
+  const cur = radarOn ? layerFor(f) : null;
+  layerCache.forEach(l => l.setOpacity(l === cur ? 0.75 : 0));
+  if (radarOn && frames[fi + 1]) layerFor(frames[fi + 1]);           // preload next frame
+  $('tSlider').value = fi;
+  const ahead = Math.round((f.t - Date.now()) / 60000);
+  $('tLabel').textContent = f.live ? `Now · live radar` : `${fmtT(new Date(f.t))} · in ${fmtDur(Math.max(ahead, 0) * 60)}`;
+  $('tSub').textContent = f.live ? 'Slide or press play to see the forecast'
+    : `HRRR forecast radar${hrrrApprox ? ' (latest run)' : ' from the ' + new Date(hrrrInit).toLocaleTimeString([], { hour: 'numeric' }) + ' run'}`;
+  placeGhost(f.live ? Date.now() : f.t);
+}
+function setPlaying(p){
+  playing = p; clearTimeout(playTimer);
+  $('playBtn').textContent = p ? 'Pause' : 'Play';
+  $('playBtn').setAttribute('aria-label', p ? 'Pause forecast' : 'Play forecast');
+  if (!p) return;
+  const step = () => { showFrame(fi >= frames.length - 1 ? 0 : fi + 2 > frames.length - 1 ? frames.length - 1 : fi + 2); playTimer = setTimeout(step, fi === frames.length - 1 ? 2000 : 650); };
+  step();
+}
+$('playBtn').onclick = () => setPlaying(!playing);
+$('tSlider').addEventListener('input', e => { setPlaying(false); showFrame(+e.target.value); });
+$('radarBtn').onclick = () => {
+  radarOn = !radarOn;
+  $('radarBtn').classList.toggle('on', radarOn);
+  $('radarBtn').textContent = radarOn ? 'Radar on' : 'Radar off';
+  showFrame(fi);
+};
+setInterval(() => { const l = layerCache.get('live'); if (l) l.setUrl(frameUrl({ live: true })); }, 300000);
+setInterval(loadHrrr, 15 * 60000);
+
+/* where you'll be at the radar time shown */
+const ghostIcon = L.divIcon({ className: 'ghost', iconSize: [34, 34], html: '<svg width="34" height="34" viewBox="0 0 34 34"><circle cx="17" cy="17" r="15" fill="#ffd23f" stroke="#000" stroke-width="2.5"/><path d="M9 20 l2-6 h12 l2 6 v4 h-3 v-2 h-10 v2 h-3 z" fill="#000"/></svg>' });
+let ghost = null;
+function placeGhost(t){
+  const driving = watchId != null;
+  if (!trip || (driving && t - Date.now() < 10 * 60000)) { ghost && map.removeLayer(ghost); ghost = null; $('tWhere').textContent = ''; return; }
+  const base = driving ? Date.now() : trip.depart, t0 = driving ? trip.cumT[curIdx] : 0;
+  const rt = t0 + (t - base) / 1000;
+  if (rt < 0 || rt > trip.dur) { ghost && map.removeLayer(ghost); ghost = null; $('tWhere').textContent = rt < 0 ? 'Before you leave' : 'You\'ve arrived by then'; return; }
+  let lo = 0, hi = trip.cumT.length - 1;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (trip.cumT[m] < rt) lo = m + 1; else hi = m; }
+  const ll = trip.coords[lo];
+  if (!ghost) ghost = L.marker(ll, { icon: ghostIcon, zIndexOffset: 900, interactive: false }).addTo(map);
+  ghost.setLatLng(ll);
+  $('tWhere').textContent = `You: mile ${mi(trip.cumD[lo])}`;
+}
+function jumpTo(t){ if (frames.length) { setPlaying(false); showFrame(nearestFrame(t)); } }
+
+/* ---------- formatting ---------- */
+function fmtT(d){
+  const t = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const today = new Date();
+  if (d.toDateString() === today.toDateString()) return t;
+  return d.toLocaleDateString([], { weekday: 'short' }) + ' ' + t;
+}
+function fmtDur(s){
+  const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60);
+  return h ? `${h}h ${m}m` : `${m} min`;
+}
+const mi = m => Math.round(m / MI).toLocaleString();
+
+/* ---------- place search (Photon, US-biased) ---------- */
+const picked = { from: null, to: null };
+function setupSearch(key){
+  const inp = $(key), ul = $(key + 'Sug');
+  let timer, items = [], on = -1, ctl;
+  const close = () => { ul.style.display = 'none'; on = -1; };
+  const choose = it => { picked[key] = it; inp.value = it.label; close(); };
+  inp.addEventListener('input', () => {
+    picked[key] = null; clearTimeout(timer);
+    const q = inp.value.trim();
+    if (q.length < 3) return close();
+    timer = setTimeout(async () => {
+      try {
+        ctl?.abort(); ctl = new AbortController();
+        items = await geocode(q, ctl.signal);
+        if (picked[key] || document.activeElement !== inp) return close();
+        ul.innerHTML = items.map((it, i) => `<li data-i="${i}">${esc(it.name)}<small>${esc(it.sub)}</small></li>`).join('');
+        ul.style.display = items.length ? 'block' : 'none';
+      } catch (e) { if (e.name !== 'AbortError') close(); }
+    }, 300);
+  });
+  inp.addEventListener('keydown', e => {
+    if (ul.style.display !== 'block') return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      on = (on + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+      [...ul.children].forEach((li, i) => li.classList.toggle('on', i === on));
+    } else if (e.key === 'Enter' && on >= 0) { e.preventDefault(); choose(items[on]); }
+    else if (e.key === 'Escape') close();
+  });
+  ul.addEventListener('pointerdown', e => { const li = e.target.closest('li'); if (li) { e.preventDefault(); choose(items[+li.dataset.i]); } });
+  inp.addEventListener('blur', () => setTimeout(close, 150));
+}
+async function geocode(q, signal){
+  const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=6&lang=en&lat=39.5&lon=-98.35&bbox=-170,15,-50,72`, { signal });
+  if (!r.ok) throw new Error('Place search is unavailable right now.');
+  const j = await r.json();
+  return j.features.map(f => {
+    const p = f.properties;
+    const name = [p.housenumber, p.street].filter(Boolean).join(' ') || p.name || p.city || '';
+    const sub = [p.name && p.street ? p.name : null, p.city !== name ? p.city : null, p.state, p.countrycode !== 'US' ? p.country : null].filter(Boolean).join(', ');
+    return { name, sub, label: [name, p.city !== name ? p.city : null, p.state].filter(Boolean).join(', '), lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0] };
+  });
+}
+setupSearch('from'); setupSearch('to');
+async function resolve(key){
+  if (picked[key]) return picked[key];
+  const q = $(key).value.trim();
+  const res = await geocode(q);
+  if (!res.length) throw new Error(`Couldn't find "${q}".`);
+  picked[key] = res[0]; $(key).value = res[0].label;
+  return res[0];
+}
+function getPos(opts){
+  return new Promise((ok, no) => {
+    if (!navigator.geolocation) return no(new Error('Location is not available in this browser.'));
+    navigator.geolocation.getCurrentPosition(ok, () => no(new Error('Location permission was denied.')), opts || { enableHighAccuracy: true, timeout: 15000 });
+  });
+}
+$('here').onclick = async () => {
+  try {
+    msg('Finding you…');
+    const p = await getPos();
+    picked.from = { label: 'My location', lat: p.coords.latitude, lon: p.coords.longitude };
+    $('from').value = 'My location'; msg('');
+  } catch (e) { msg(e.message, true); }
+};
+function msg(t, err){ $('msg').textContent = t; $('msg').classList.toggle('err', !!err); }
+
+/* ---------- weather classification (WMO codes) ---------- */
+const KINDS = {
+  clear: { c: '#cfe3f7', n: 'Clear' },
+  cloud: { c: '#7d8ca6', n: 'Cloudy' },
+  fog:   { c: '#b7a98f', n: 'Fog' },
+  lrain: { c: '#4da3ff', n: 'Light rain' },
+  rain:  { c: '#ffd23f', n: 'Rain' },
+  hrain: { c: '#ff8a00', n: 'Heavy rain' },
+  snow:  { c: '#b9a6ff', n: 'Snow' },
+  hsnow: { c: '#e05cff', n: 'Heavy snow' },
+  ice:   { c: '#ff5cd6', n: 'Freezing rain / ice' },
+  storm: { c: '#ff2d55', n: 'Thunderstorms' },
+  none:  { c: '#3a3a3a', n: 'Beyond forecast' }
+};
+if (!isDark()) { KINDS.clear.c = '#5a86b8'; KINDS.none.c = '#b8b6b0'; }
+function classify(h, i){
+  if (!h || i == null) return { k: 'none', sev: 0 };
+  const code = h.weather_code[i], p = h.precipitation[i] || 0, sn = h.snowfall[i] || 0, g = h.wind_gusts_10m[i] || 0;
+  let k = 'clear', sev = 0;
+  if (code >= 95) { k = 'storm'; sev = 5; }
+  else if ([56,57,66,67].includes(code)) { k = 'ice'; sev = 5; }
+  else if ((code >= 71 && code <= 77) || code === 85 || code === 86) { if (code === 75 || code === 86 || sn >= 0.4) { k = 'hsnow'; sev = 5; } else { k = 'snow'; sev = 4; } }
+  else if ((code >= 51 && code <= 65) || (code >= 80 && code <= 82)) {
+    if (code === 65 || code === 82 || p >= 0.3) { k = 'hrain'; sev = 4; }
+    else if (code === 63 || code === 81 || p >= 0.1) { k = 'rain'; sev = 3; }
+    else { k = 'lrain'; sev = 2; }
+  }
+  else if (code === 45 || code === 48) { k = 'fog'; sev = 2; }
+  else if (code === 2 || code === 3) { k = 'cloud'; sev = 1; }
+  const wind = g >= 40;
+  if (wind) sev = Math.max(sev, 3);
+  return { k, sev, temp: Math.round(h.temperature_2m[i]), prob: h.precipitation_probability?.[i], p, gust: Math.round(g), wind };
+}
+function hourIdx(h, ms){
+  if (!h) return null;
+  const s = ms / 1000, t0 = h.time[0], n = h.time.length;
+  const i = Math.round((s - t0) / 3600);
+  return i < 0 ? 0 : i >= n ? null : i;
+}
+
+/* ---------- trip state ---------- */
+let trip = null;   // {coords, cumT, cumD, samples, wx, depart, from, to}
+let routeLayer = L.layerGroup().addTo(map), alertLayer = L.layerGroup().addTo(map), endLayer = L.layerGroup().addTo(map);
+
+async function getRoute(a, b){
+  const u = `https://router.project-osrm.org/route/v1/driving/${a.lon},${a.lat};${b.lon},${b.lat}?overview=full&geometries=geojson&annotations=duration,distance&steps=false`;
+  const r = await fetch(u);
+  if (!r.ok) throw new Error('The routing service is busy. Try again in a moment.');
+  const j = await r.json();
+  if (j.code !== 'Ok' || !j.routes?.length) throw new Error('No driving route found between those places.');
+  const rt = j.routes[0];
+  const coords = rt.geometry.coordinates.map(c => [c[1], c[0]]);
+  const ann = rt.legs[0].annotation;
+  const cumT = [0], cumD = [0];
+  for (let i = 0; i < ann.duration.length; i++) { cumT.push(cumT[i] + ann.duration[i]); cumD.push(cumD[i] + ann.distance[i]); }
+  while (cumT.length < coords.length) { cumT.push(cumT[cumT.length - 1]); cumD.push(cumD[cumD.length - 1]); }
+  // scale to OSRM's route totals so ETAs match its summary
+  const kT = rt.duration / (cumT[cumT.length - 1] || 1);
+  return { coords, cumT: cumT.map(t => t * kT), cumD, dist: rt.distance, dur: rt.duration };
+}
+
+function sampleRoute(R){
+  const step = Math.max(8000, R.dist / 55);
+  const out = [{ idx: 0 }];
+  let next = step;
+  for (let i = 1; i < R.coords.length; i++) if (R.cumD[i] >= next) { out.push({ idx: i }); next = R.cumD[i] + step; }
+  const last = R.coords.length - 1;
+  if (out[out.length - 1].idx !== last) out.push({ idx: last });
+  return out.map(s => ({ ...s, lat: R.coords[s.idx][0], lon: R.coords[s.idx][1], d: R.cumD[s.idx], t: R.cumT[s.idx] }));
+}
+
+async function getWeather(samples){
+  const chunks = [];
+  for (let i = 0; i < samples.length; i += 25) chunks.push(samples.slice(i, i + 25));
+  const res = await Promise.all(chunks.map(async ch => {
+    const u = 'https://api.open-meteo.com/v1/forecast?latitude=' + ch.map(s => s.lat.toFixed(3)).join(',') +
+      '&longitude=' + ch.map(s => s.lon.toFixed(3)).join(',') +
+      '&hourly=temperature_2m,precipitation,precipitation_probability,weather_code,wind_gusts_10m,snowfall' +
+      '&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&timeformat=unixtime&timezone=GMT&forecast_days=7&past_hours=1';
+    const r = await fetch(u);
+    if (!r.ok) throw new Error('The forecast service is unavailable right now.');
+    const j = await r.json();
+    return (Array.isArray(j) ? j : [j]).map(x => x.hourly);
+  }));
+  return res.flat();
+}
+/* 15-minute forecast (HRRR-based in the US) for the next 26 h; optional, falls back to hourly */
+async function getWeather15(samples){
+  const iso = ms => new Date(ms).toISOString().slice(0, 16);
+  const st = iso(Math.floor((Date.now() - 900e3) / 900e3) * 900e3), en = iso(Date.now() + 26 * 3600e3);
+  const chunks = [];
+  for (let i = 0; i < samples.length; i += 25) chunks.push(samples.slice(i, i + 25));
+  try {
+    const res = await Promise.all(chunks.map(async ch => {
+      const u = 'https://api.open-meteo.com/v1/forecast?latitude=' + ch.map(s => s.lat.toFixed(3)).join(',') +
+        '&longitude=' + ch.map(s => s.lon.toFixed(3)).join(',') +
+        '&minutely_15=temperature_2m,precipitation,weather_code,wind_gusts_10m,snowfall' +
+        `&start_minutely_15=${st}&end_minutely_15=${en}` +
+        '&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch&timeformat=unixtime&timezone=GMT';
+      const r = await fetch(u);
+      if (!r.ok) throw 0;
+      const j = await r.json();
+      return (Array.isArray(j) ? j : [j]).map(x => x.minutely_15);
+    }));
+    return res.flat().map(m => m && m.time?.length && m.weather_code?.some(v => v != null) ? m : null);
+  } catch { return samples.map(() => null); }
+}
+
+async function getAlerts(samples){
+  const pts = samples.filter((_, i) => i % 3 === 0 || i === samples.length - 1).slice(0, 25);
+  const seen = new Map();
+  let i = 0;
+  async function worker(){
+    while (i < pts.length) {
+      const s = pts[i++];
+      try {
+        const r = await fetch(`https://api.weather.gov/alerts/active?point=${s.lat.toFixed(4)},${s.lon.toFixed(4)}`, { headers: { Accept: 'application/geo+json' } });
+        if (!r.ok) continue;
+        const j = await r.json();
+        for (const f of j.features || []) if (!seen.has(f.id)) seen.set(f.id, { ...f, d: s.d });
+      } catch {}
+    }
+  }
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  const rank = { Extreme: 0, Severe: 1, Moderate: 2, Minor: 3, Unknown: 4 };
+  return [...seen.values()].sort((a, b) => (rank[a.properties.severity] ?? 4) - (rank[b.properties.severity] ?? 4) || a.d - b.d);
+}
+
+function classifyAt(k, ms){
+  const m = trip.wq?.[k], h = trip.wx[k];
+  if (m) {
+    const s = ms / 1000, i = Math.round((s - m.time[0]) / 900);
+    if (i >= 0 && i < m.time.length && m.weather_code[i] != null) {
+      const view = { weather_code: m.weather_code, temperature_2m: m.temperature_2m, wind_gusts_10m: m.wind_gusts_10m,
+        precipitation: m.precipitation.map(v => (v || 0) * 4), snowfall: m.snowfall.map(v => (v || 0) * 4),
+        precipitation_probability: [] };
+      return classify(view, i);
+    }
+  }
+  return classify(h, hourIdx(h, ms));
+}
+/* conditions for each sample, given when we are at route time refT */
+function conditions(baseMs, refT){
+  return trip.samples.map((s, k) => {
+    const eta = baseMs + (s.t - refT) * 1000;
+    return { ...classifyAt(k, eta), eta, s };
+  });
+}
+
+function drawRoute(cs, fromK = 0){
+  routeLayer.clearLayers();
+  const C = trip.coords;
+  if (fromK > 0) L.polyline(C.slice(0, trip.samples[fromK].idx + 1), { color: isDark() ? '#555' : '#a9a7a1', weight: 5, opacity: .9 }).addTo(routeLayer);
+  L.polyline(C.slice(trip.samples[fromK].idx), { color: '#000', weight: 10, opacity: isDark() ? .6 : .4 }).addTo(routeLayer);
+  for (let k = fromK; k < cs.length - 1; k++) {
+    const a = cs[k], b = cs[k + 1], worst = a.sev >= b.sev ? a : b;
+    const seg = C.slice(trip.samples[k].idx, trip.samples[k + 1].idx + 1);
+    L.polyline(seg, { color: KINDS[worst.k].c, weight: 6, opacity: 1 })
+      .bindPopup(() => popupHtml(worst))
+      .addTo(routeLayer);
+  }
+}
+function popupHtml(c){
+  return `<b>${esc(KINDS[c.k].n)}${c.wind ? ' · gusty' : ''}</b><br>Mile ${mi(c.s.d)} · ${esc(fmtT(new Date(c.eta)))}` +
+    (c.temp != null ? `<br>${c.temp}°F` + (c.prob != null ? ` · ${c.prob}% chance of precip` : '') + (c.gust ? ` · gusts ${c.gust} mph` : '') : '');
+}
+
+function stretches(cs, fromK = 0){
+  const out = [];
+  for (let k = fromK; k < cs.length; k++) {
+    const c = cs[k], key = c.k + (c.wind ? 'w' : '');
+    const last = out[out.length - 1];
+    if (last && last.key === key) { last.end = c; last.temps.push(c.temp); last.gust = Math.max(last.gust, c.gust || 0); last.prob = Math.max(last.prob, c.prob || 0); }
+    else out.push({ key, k: c.k, wind: c.wind, start: c, end: c, temps: [c.temp], gust: c.gust || 0, prob: c.prob || 0 });
+  }
+  return out;
+}
+
+function render(cs){
+  const R = trip, total = R.dist;
+  $('sum').style.display = 'block';
+  $('sDist').textContent = mi(total) + ' mi';
+  $('sTime').textContent = fmtDur(R.dur);
+  $('sArr').textContent = fmtT(new Date(R.depart + R.dur * 1000));
+
+  const st = stretches(cs);
+  const bad = cs.filter(c => c.sev >= 3);
+  const worst = cs.reduce((a, b) => (b.sev > a.sev ? b : a), cs[0]);
+  $('verdict').textContent = !bad.length
+    ? (cs.some(c => c.k === 'none') ? 'No trouble expected in the forecast window' : 'Looks like a clean drive')
+    : `${KINDS[worst.k].n} expected near mile ${mi(worst.s.d)} around ${fmtT(new Date(worst.eta))}`;
+
+  // strip
+  const segs = [];
+  for (let k = 0; k < cs.length - 1; k++) {
+    const w = (trip.samples[k + 1].d - trip.samples[k].d) / total * 100;
+    const c = cs[k].sev >= cs[k + 1].sev ? cs[k] : cs[k + 1];
+    segs.push(`<i style="width:${w}%;background:${KINDS[c.k].c}" title="${esc(KINDS[c.k].n)}"></i>`);
+  }
+  $('strip').innerHTML = segs.join('');
+  $('ticks').innerHTML = [0, .25, .5, .75, 1].map(f => `<span>${esc(fmtT(new Date(R.depart + R.dur * f * 1000)))}</span>`).join('');
+
+  $('stretches').innerHTML = st.map((x, i) => {
+    const t = x.temps.filter(v => v != null), lo = Math.min(...t), hi = Math.max(...t);
+    const temp = t.length ? (lo === hi ? `${lo}°F` : `${lo}–${hi}°F`) : '';
+    const extra = [temp, x.prob && x.k !== 'clear' && x.k !== 'cloud' ? `${x.prob}% chance` : '', x.wind ? `gusts to ${x.gust} mph` : ''].filter(Boolean).join(' · ');
+    return `<div class="stretch" data-i="${i}"><span class="dot" style="background:${KINDS[x.k].c}"></span>
+      <div><b>${esc(KINDS[x.k].n)}${x.wind ? ', windy' : ''}</b><small>Mile ${mi(x.start.s.d)}–${mi(x.end.s.d)}${extra ? ' · ' + esc(extra) : ''}</small></div>
+      <span class="t">${esc(fmtT(new Date(x.start.eta)))}<br>${esc(fmtT(new Date(x.end.eta)))}</span></div>`;
+  }).join('');
+  [...$('stretches').children].forEach(el => el.onclick = () => {
+    const x = st[+el.dataset.i];
+    map.fitBounds(L.latLngBounds(trip.coords.slice(x.start.s.idx, x.end.s.idx + 1)), { padding: [40, 40] });
+    jumpTo(x.start.eta);
+  });
+  drawRoute(cs);
+  if (frames.length) showFrame(fi);
+}
+
+/* ---------- best departure ---------- */
+function score(baseMs){
+  const cs = conditions(baseMs, 0);
+  let sc = 0, missing = false;
+  for (let k = 0; k < cs.length - 1; k++) {
+    const c = cs[k].sev >= cs[k + 1].sev ? cs[k] : cs[k + 1];
+    if (c.k === 'none') missing = true;
+    sc += (c.sev ** 2) * (trip.samples[k + 1].t - trip.samples[k].t);
+  }
+  return missing ? null : sc;
+}
+function renderBest(){
+  const opts = [];
+  const start = trip.depart;
+  for (let h = 0; h <= 12; h++) opts.push({ h, ms: start + h * 3600000, sc: score(start + h * 3600000) });
+  const valid = opts.filter(o => o.sc != null);
+  if (valid.length < 2) { $('best').innerHTML = ''; $('bestL').innerHTML = ''; $('bestTxt').textContent = 'The forecast doesn\'t reach far enough to compare departure times.'; return; }
+  const max = Math.max(...valid.map(o => o.sc), 1);
+  const best = valid.reduce((a, b) => (b.sc < a.sc - 1 ? b : a));
+  $('best').innerHTML = opts.map(o => o.sc == null ? '<button disabled style="height:4%"></button>' :
+    `<button data-h="${o.h}" class="${o === best ? 'pick' : ''} ${o.h === 0 ? 'cur' : ''}" style="height:${8 + 92 * o.sc / max}%" title="Leave ${esc(fmtT(new Date(o.ms)))}" aria-label="Leave at ${esc(fmtT(new Date(o.ms)))}"></button>`).join('');
+  $('bestL').innerHTML = opts.map(o => `<span>${o.h % 3 === 0 ? esc(new Date(o.ms).toLocaleTimeString([], { hour: 'numeric' })) : ''}</span>`).join('');
+  const cur = opts[0];
+  $('bestTxt').textContent = cur.sc === 0 ? 'Your planned departure has no rough weather in the forecast. Shorter bars mean less rough weather.'
+    : best === cur ? 'Your planned departure is already the best option in the next 12 hours. Shorter bars mean less rough weather.'
+    : `Leaving at ${fmtT(new Date(best.ms))} cuts your time in rough weather ${cur.sc ? Math.round((1 - best.sc / cur.sc) * 100) + '%' : ''}. Tap a bar to plan for that time.`;
+  [...$('best').querySelectorAll('button[data-h]')].forEach(b => b.onclick = () => {
+    const ms = start + +b.dataset.h * 3600000;
+    const d = new Date(ms), pad = n => String(n).padStart(2, '0');
+    $('when').value = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    trip.depart = ms; const cs = conditions(ms, 0); render(cs); renderBest();
+  });
+}
+
+function renderAlerts(list){
+  alertLayer.clearLayers();
+  $('alertsH').textContent = list.length ? `Weather alerts on your route (${list.length})` : 'Weather alerts on your route';
+  $('alerts').innerHTML = list.length ? list.map((f, i) => {
+    const p = f.properties, until = p.ends || p.expires;
+    return `<div class="alert" data-i="${i}"><b>${esc(p.event)}</b><small>Near mile ${mi(f.d)}${until ? ' · until ' + esc(fmtT(new Date(until))) : ''}${p.areaDesc ? ' · ' + esc(p.areaDesc.split(';').slice(0, 3).join(',')) : ''}</small></div>`;
+  }).join('') : '<p style="color:var(--mute);margin:0">No active NWS alerts along this route.</p>';
+  list.forEach(f => {
+    if (!f.geometry) return;
+    const sev = f.properties.severity;
+    L.geoJSON(f.geometry, { pane: 'alertsP', style: { color: sev === 'Extreme' || sev === 'Severe' ? '#ff2d55' : '#ff8a00', weight: 2, fillOpacity: .12 } })
+      .bindPopup(`<b>${esc(f.properties.event)}</b><br>${esc(f.properties.headline || '')}`).addTo(alertLayer);
+  });
+}
+
+/* ---------- plan ---------- */
+async function plan(e){
+  e?.preventDefault();
+  $('goBtn').disabled = true;
+  document.querySelectorAll('.sug').forEach(u => u.style.display = 'none');
+  try {
+    msg('Finding places…');
+    const [a, b] = await Promise.all([resolve('from'), resolve('to')]);
+    msg('Routing…');
+    const R = await getRoute(a, b);
+    const w = $('when').value;
+    const depart = w ? new Date(w).getTime() : Date.now();
+    trip = { ...R, from: a, to: b, depart, samples: sampleRoute(R) };
+    endLayer.clearLayers();
+    [[a, isDark() ? '#8fd3ff' : '#1d6fd6'], [b, '#ffd23f']].forEach(([p, c]) => L.circleMarker([p.lat, p.lon], { radius: 8, color: isDark() ? '#000' : '#fff', weight: 3, fillColor: c, fillOpacity: 1 }).bindTooltip(esc(p.label)).addTo(endLayer));
+    map.fitBounds(L.latLngBounds(R.coords), { padding: [30, 30] });
+    msg(`Checking the forecast at ${trip.samples.length} points along ${mi(R.dist)} miles…`);
+    [trip.wx, trip.wq] = await Promise.all([getWeather(trip.samples), getWeather15(trip.samples)]);
+    trip.wxAt = Date.now();
+    render(conditions(depart, 0));
+    renderBest();
+    msg('');
+    store.set('last', { from: a, to: b });
+    getAlerts(trip.samples).then(renderAlerts);
+    $('side').scrollTo({ top: $('sum').offsetTop - 12, behavior: 'smooth' });
+  } catch (err) { msg(err.message || 'Something went wrong.', true); }
+  finally { $('goBtn').disabled = false; }
+}
+$('plan').addEventListener('submit', plan);
+$('toggle').onclick = () => $('side').classList.toggle('min');
+
+/* ---------- drive mode ---------- */
+let watchId = null, lock = null, curIdx = 0, follow = true, meMarker = null, lastFix = null, lastDraw = 0;
+const meIcon = L.divIcon({ className: 'me', iconSize: [28, 28], html: '<svg width="28" height="28" viewBox="0 0 28 28"><circle cx="14" cy="14" r="13" style="fill:var(--panel);stroke:var(--sky)" stroke-width="3"/><path d="M14 5 L20 20 L14 16.5 L8 20 Z" style="fill:var(--sky)"/></svg>' });
+async function wake(){ try { lock = await navigator.wakeLock?.request('screen'); } catch {} }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && watchId != null) wake(); });
+
+function nearest(lat, lon, lo, hi){
+  const C = trip.coords, k = Math.cos(lat * Math.PI / 180);
+  let best = lo, bd = Infinity;
+  for (let i = Math.max(0, lo); i <= Math.min(C.length - 1, hi); i++) {
+    const dy = C[i][0] - lat, dx = (C[i][1] - lon) * k, d = dx * dx + dy * dy;
+    if (d < bd) { bd = d; best = i; }
+  }
+  return { i: best, m: Math.sqrt(bd) * 111320 };
+}
+function onFix(p){
+  const { latitude: lat, longitude: lon, heading } = p.coords;
+  lastFix = { lat, lon };
+  if (!meMarker) meMarker = L.marker([lat, lon], { icon: meIcon, zIndexOffset: 1000 }).addTo(map);
+  meMarker.setLatLng([lat, lon]);
+  if (heading != null && !isNaN(heading)) meMarker.getElement()?.querySelector('svg')?.style.setProperty('transform', `rotate(${heading}deg)`);
+  let n = nearest(lat, lon, curIdx - 300, curIdx + 3000);
+  if (n.m > 2000) n = nearest(lat, lon, 0, trip.coords.length - 1);
+  const off = n.m > 1200;
+  $('reroute').style.display = off ? '' : 'none';
+  if (!off) curIdx = n.i;
+  if (follow) map.setView([lat, lon], Math.max(map.getZoom(), 9), { animate: true });
+  if (!lastDraw || Date.now() - lastDraw > 20000) updateAhead();
+}
+async function updateAhead(){
+  lastDraw = Date.now();
+  if (Date.now() - trip.wxAt > 15 * 60000) { try { [trip.wx, trip.wq] = await Promise.all([getWeather(trip.samples), getWeather15(trip.samples)]); trip.wxAt = Date.now(); } catch {} }
+  const t0 = trip.cumT[curIdx], d0 = trip.cumD[curIdx];
+  const cs = conditions(Date.now(), t0);
+  let fromK = trip.samples.findIndex(s => s.idx >= curIdx);
+  if (fromK < 0) fromK = trip.samples.length - 1;
+  drawRoute(cs, Math.max(0, fromK - 1));
+  const box = $('ahead');
+  const remain = trip.dist - d0;
+  const hit = cs.slice(fromK).find(c => c.sev >= 2);
+  const arr = fmtT(new Date(Date.now() + (trip.dur - t0) * 1000));
+  if (hit) {
+    const dmi = Math.max(0, (hit.s.d - d0) / MI), mins = Math.max(0, (hit.s.t - t0) / 60);
+    const lasts = stretches(cs, cs.indexOf(hit))[0];
+    const len = Math.round((lasts.end.s.d - lasts.start.s.d) / MI);
+    box.innerHTML = dmi < 3
+      ? `${esc(KINDS[hit.k].n)} now${len ? ` for about ${len} mi` : ''}<small>${mi(remain)} mi to go · arrive ${esc(arr)}</small>`
+      : `${esc(KINDS[hit.k].n)} in ${Math.round(dmi)} mi · ~${fmtDur(mins * 60)}<small>${len ? `Lasts about ${len} mi · ` : ''}${mi(remain)} mi to go · arrive ${esc(arr)}</small>`;
+    box.style.borderColor = KINDS[hit.k].c;
+  } else {
+    box.innerHTML = `Clear ahead<small>${mi(remain)} mi to go · arrive ${esc(arr)}</small>`;
+    box.style.borderColor = 'var(--line)';
+  }
+  box.classList.add('show');
+  if (frames.length) showFrame(fi);
+}
+function startDrive(){
+  if (!trip) return;
+  if (!navigator.geolocation) return msg('Location is not available in this browser.', true);
+  document.body.classList.add('driving');
+  setTimeout(() => map.invalidateSize(), 50);
+  follow = true; curIdx = 0; lastDraw = 0;
+  wake();
+  watchId = navigator.geolocation.watchPosition(onFix, () => { $('ahead').innerHTML = 'Waiting for GPS…<small>Allow location access for drive mode</small>'; $('ahead').classList.add('show'); }, { enableHighAccuracy: true, maximumAge: 5000 });
+  $('ahead').innerHTML = 'Finding your position…<small>Weather ahead appears once GPS locks on</small>'; $('ahead').classList.add('show');
+}
+function endDrive(){
+  if (watchId != null) navigator.geolocation.clearWatch(watchId);
+  watchId = null; lock?.release?.(); lock = null;
+  document.body.classList.remove('driving');
+  $('ahead').classList.remove('show');
+  setTimeout(() => map.invalidateSize(), 50);
+  if (trip) { render(conditions(trip.depart, 0)); }
+}
+$('driveBtn').onclick = startDrive;
+$('exitDrive').onclick = endDrive;
+$('recenter').onclick = () => { follow = true; if (lastFix) map.setView([lastFix.lat, lastFix.lon], Math.max(map.getZoom(), 10)); };
+map.on('dragstart', () => { follow = false; });
+$('reroute').onclick = async () => {
+  if (!lastFix) return;
+  picked.from = { label: 'My location', lat: lastFix.lat, lon: lastFix.lon }; $('from').value = 'My location';
+  $('when').value = '';
+  endDrive(); await plan(); if (trip) startDrive();
+};
+
+loadHrrr();
+/* ---------- restore last trip ---------- */
+const last = store.get('last');
+if (last?.from && last?.to) {
+  picked.from = last.from.label === 'My location' ? null : last.from;
+  picked.to = last.to;
+  $('from').value = last.from.label === 'My location' ? '' : last.from.label;
+  $('to').value = last.to.label;
+}
+}
+</script>
+</body>
+</html>
