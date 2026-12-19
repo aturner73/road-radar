@@ -188,6 +188,22 @@ body.driving .leaflet-bottom.leaflet-right .leaflet-control-zoom{display:none}
  </div>
 </div>
 
+<script>
+/* auto-update: home-screen apps keep an old copy of the page, so check for a newer version */
+{
+const APP_VERSION = '3';
+async function checkUpdate(){
+  try {
+    const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
+    const { v } = await r.json();
+    const driving = document.body.classList.contains('driving');
+    if (v && v !== APP_VERSION && !driving && new URLSearchParams(location.search).get('v') !== v) location.replace(location.pathname + '?v=' + encodeURIComponent(v));
+  } catch {}
+}
+checkUpdate();
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkUpdate(); });
+}
+</script>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
 {
