@@ -2,7 +2,7 @@
   "name": "Road Radar",
   "short_name": "Road Radar",
   "description": "Forecast radar for the hours ahead, matched to where you'll be on your route.",
-  "start_url": "./?v=4",
+  "start_url": "./?v=5",
   "scope": "./",
   "display": "standalone",
   "orientation": "any",

@@ -99,7 +99,7 @@ body.driving #tbar{bottom:calc(76px + env(safe-area-inset-bottom))}
 .me{width:28px;height:28px}
 .me svg{display:block;transition:transform .3s}
 .leaflet-container{font:13px Inter,sans-serif;background:var(--bg)}
-.osm-dark .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9) grayscale(.6)}
+.inv .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.85) contrast(.9) grayscale(.6)}
 .leaflet-bar a{background:var(--glass);color:var(--ink);border-color:var(--line)}
 .leaflet-popup-content-wrapper,.leaflet-popup-tip{background:var(--panel);color:var(--ink)}
 .leaflet-popup-content b{font-size:15px}
@@ -111,7 +111,7 @@ body.driving #side,body.full #side{display:none}
 body.driving,body.full{grid-template-columns:minmax(0,1fr)}
 #fullUi{left:max(12px,env(safe-area-inset-left));top:max(12px,env(safe-area-inset-top));flex-direction:column;align-items:flex-start}
 #fullUi button{background:var(--glass);border:1px solid var(--line)}
-#tripChip{display:none;max-width:min(70vw,360px)}
+#tripChip{display:none;max-width:min(70vw,360px);left:max(12px,env(safe-area-inset-left));top:calc(max(12px,env(safe-area-inset-top)) + 54px)}
 #tripChip b{display:block;font-size:15px}
 #tripChip span{color:var(--mute);font-size:13px}
 body.full #tripChip.has{display:block}
@@ -127,6 +127,7 @@ body.driving .leaflet-bottom.leaflet-right .leaflet-control-zoom{display:none}
  #side.min{max-height:150px}
  #tbar{left:8px;right:8px;width:auto;transform:none;bottom:26px;padding:6px 10px;gap:10px}
  #tbar #playBtn{width:60px}
+ #tripChip{top:auto;bottom:96px;left:8px;max-width:calc(100% - 16px)}
  #tSub{display:none}
  .leaflet-control-zoom{display:none}
  #toggle{display:block;width:44px;height:5px;min-height:5px;padding:0;margin:-8px auto 12px;background:var(--grip);border-radius:3px}
@@ -180,10 +181,11 @@ body.driving .leaflet-bottom.leaflet-right .leaflet-control-zoom{display:none}
  <div id="map"></div>
  <div class="mapui" id="fullUi">
   <button id="fullBtn" type="button">Full screen</button>
-  <div class="chip" id="tripChip"></div>
  </div>
+ <div class="mapui chip" id="tripChip"></div>
  <div class="mapui" id="radarUi">
   <button id="radarBtn" class="on" type="button">Radar on</button>
+  <button id="styleBtn" type="button">Map: highways</button>
  </div>
  <div class="mapui" id="tbar">
   <button id="playBtn" type="button" aria-label="Play forecast">Play</button>
@@ -202,7 +204,7 @@ body.driving .leaflet-bottom.leaflet-right .leaflet-control-zoom{display:none}
 <script>
 /* auto-update: home-screen apps keep an old copy of the page, so check for a newer version */
 {
-const APP_VERSION = '4';
+const APP_VERSION = '5';
 async function checkUpdate(){
   try {
     const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
@@ -232,33 +234,42 @@ map.createPane('radar').style.zIndex = 350;
 map.createPane('alertsP').style.zIndex = 360;
 map.createPane('labels').style.zIndex = 390;
 map.getPane('labels').style.pointerEvents = 'none';
-const ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_';
+const AGS = 'https://server.arcgisonline.com/ArcGIS/rest/services/';
 const esriAttr = 'Map &copy; <a href="https://www.esri.com/">Esri</a>, HERE, Garmin, &copy; OpenStreetMap contributors';
 const osmAttr = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
 let baseSrc = 'esri', tileErrs = 0;
+let mapStyle = store.get('mapStyle') || 'bold';   // 'bold' = gray map with bright roads and borders; 'street' = full street map
 const darkQ = matchMedia('(prefers-color-scheme: dark)');
 const isDark = () => darkQ.matches;
 const baseTiles = L.tileLayer('', { maxNativeZoom: 16, maxZoom: 19, attribution: esriAttr }).addTo(map);
-const labelTiles = L.tileLayer('', { maxNativeZoom: 16, maxZoom: 19, pane: 'labels' }).addTo(map);
+// roads, borders and place names sit above the radar so they stay readable through storms
+const roadTiles = L.tileLayer('', { maxNativeZoom: 17, maxZoom: 19, pane: 'labels', opacity: .9 });
+const placeTiles = L.tileLayer('', { maxNativeZoom: 17, maxZoom: 19, pane: 'labels' });
 // if the Esri tiles fail to load, fall back to standard OpenStreetMap tiles (darkened by CSS in dark mode)
 baseTiles.on('tileerror', () => {
   if (baseSrc !== 'esri' || ++tileErrs < 6) return;
   baseSrc = 'osm'; map.attributionControl.removeAttribution(esriAttr); baseTiles.options.attribution = osmAttr;
-  map.attributionControl.addAttribution(osmAttr); baseTiles.options.maxNativeZoom = 19; map.removeLayer(labelTiles); applyTheme();
+  map.attributionControl.addAttribution(osmAttr); baseTiles.options.maxNativeZoom = 19; applyTheme();
 });
 function applyTheme(){
-  const g = isDark() ? 'Dark' : 'Light';
-  if (baseSrc === 'esri') {
-    baseTiles.setUrl(`${ESRI}${g}_Gray_Base/MapServer/tile/{z}/{y}/{x}`);
-    labelTiles.setUrl(`${ESRI}${g}_Gray_Reference/MapServer/tile/{z}/{y}/{x}`);
-  } else baseTiles.setUrl('https://tile.openstreetmap.org/{z}/{x}/{y}.png');
-  map.getContainer().classList.toggle('osm-dark', baseSrc === 'osm' && isDark());
+  const g = isDark() ? 'Dark' : 'Light', t = '/MapServer/tile/{z}/{y}/{x}';
+  const overlays = baseSrc === 'esri' && mapStyle === 'bold';
+  if (baseSrc !== 'esri') baseTiles.setUrl('https://tile.openstreetmap.org/{z}/{x}/{y}.png');
+  else if (mapStyle === 'street') { baseTiles.options.maxNativeZoom = 18; baseTiles.setUrl(AGS + 'World_Street_Map' + t); }
+  else { baseTiles.options.maxNativeZoom = 16; baseTiles.setUrl(AGS + `Canvas/World_${g}_Gray_Base` + t); }
+  if (overlays) {
+    roadTiles.setUrl(AGS + 'Reference/World_Transportation' + t).addTo(map);
+    placeTiles.setUrl(isDark() ? AGS + 'Reference/World_Boundaries_and_Places' + t : AGS + 'Canvas/World_Light_Gray_Reference' + t).addTo(map);
+  } else { map.removeLayer(roadTiles); map.removeLayer(placeTiles); }
+  map.getContainer().classList.toggle('inv', isDark() && (baseSrc === 'osm' || mapStyle === 'street'));
+  $('styleBtn').textContent = mapStyle === 'bold' ? 'Map: highways' : 'Map: streets';
   try {   // KINDS and trip are defined further down; on first call this simply skips
     KINDS.clear.c = isDark() ? '#cfe3f7' : '#5a86b8';
     KINDS.none.c = isDark() ? '#3a3a3a' : '#b8b6b0';
     if (trip) watchId != null ? updateAhead() : render(conditions(trip.depart, 0));
   } catch {}
 }
+$('styleBtn').onclick = () => { mapStyle = mapStyle === 'bold' ? 'street' : 'bold'; store.set('mapStyle', mapStyle); applyTheme(); };
 applyTheme();
 darkQ.addEventListener('change', applyTheme);
 L.control.zoom({ position: 'bottomright' }).addTo(map);
@@ -312,8 +323,8 @@ function showFrame(i){
   const f = frames[fi];
   if (!f) return;
   const cur = radarOn ? layerFor(f) : null;
-  layerCache.forEach(l => l.setOpacity(l === cur ? 0.75 : 0));
-  if (radarOn && frames[fi + 1]) layerFor(frames[fi + 1]);           // preload next frame
+  layerCache.forEach(l => l.setOpacity(l === cur ? 0.62 : 0));
+  if (radarOn) [1, 2].forEach(k => frames[fi + k] && layerFor(frames[fi + k]));   // preload the next frames
   $('tSlider').value = fi;
   const ahead = Math.round((f.t - Date.now()) / 60000);
   $('tLabel').textContent = f.live ? `Now · live radar` : `${fmtT(new Date(f.t))} · in ${fmtDur(Math.max(ahead, 0) * 60)}`;
@@ -326,7 +337,7 @@ function setPlaying(p){
   $('playBtn').textContent = p ? 'Pause' : 'Play';
   $('playBtn').setAttribute('aria-label', p ? 'Pause forecast' : 'Play forecast');
   if (!p) return;
-  const step = () => { showFrame(fi >= frames.length - 1 ? 0 : fi + 2 > frames.length - 1 ? frames.length - 1 : fi + 2); playTimer = setTimeout(step, fi === frames.length - 1 ? 2000 : 650); };
+  const step = () => { showFrame(fi >= frames.length - 1 ? 0 : fi + 1); playTimer = setTimeout(step, fi === frames.length - 1 ? 2000 : 550); };
   step();
 }
 $('playBtn').onclick = () => setPlaying(!playing);
