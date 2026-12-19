@@ -165,7 +165,9 @@ body.driving #routeBtn,body.full #routeBtn{display:none}
 .leaflet-popup-content-wrapper,.leaflet-popup-tip{background:var(--panel);color:var(--ink)}
 .leaflet-popup-content b{font-size:15px}
 .leaflet-tooltip.place{background:var(--glass);color:var(--ink);border:1px solid var(--line);border-radius:10px;font:600 13px Inter,sans-serif;padding:3px 8px;box-shadow:0 2px 8px rgba(0,0,0,.3)}
-.leaflet-tooltip.place::before{display:none}
+.leaflet-tooltip.place::before,.leaflet-tooltip.wxtag::before{display:none}
+.leaflet-tooltip.wxtag{display:flex;align-items:center;gap:6px;background:var(--glass);color:var(--ink);border:1px solid var(--line);border-radius:10px;font:600 13px Inter,sans-serif;padding:4px 9px 4px 6px;box-shadow:0 2px 8px rgba(0,0,0,.35)}
+.leaflet-tooltip.wxtag i{width:12px;height:12px;border-radius:50%;flex:none}
 .leaflet-control-attribution{background:var(--glass)!important;color:var(--mute)!important;font-size:10px!important;line-height:1.5}
 .leaflet-control-attribution a{color:var(--ink)!important}
 body.driving #side,body.full #side{display:none}
@@ -274,7 +276,7 @@ body.driving .leaflet-control-zoom{display:none}
 <script>
 /* auto-update: home-screen apps keep an old copy of the page, so check for a newer version */
 {
-const APP_VERSION = '8';
+const APP_VERSION = '9';
 async function checkUpdate(){
   try {
     const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
@@ -337,7 +339,7 @@ function applyTheme(){
   map.getContainer().classList.toggle('inv', isDark() && (baseSrc === 'osm' || mapStyle === 'street'));
   $('styleLbl').textContent = mapStyle === 'bold' ? 'Highways' : 'Streets';
   try {   // KINDS and trip are defined further down; on first call this simply skips
-    KINDS.clear.c = isDark() ? '#cfe3f7' : '#5a86b8';
+    KINDS.clear.c = KINDS.cloud.c = isDark() ? '#e6e9ee' : '#4b5563';
     KINDS.none.c = isDark() ? '#3a3a3a' : '#b8b6b0';
     if (trip) watchId != null ? updateAhead() : render(conditions(trip.depart, 0));
   } catch {}
@@ -436,7 +438,8 @@ function playRange(){
   if (!trip || !frames.length) return [0, frames.length - 1];
   const driving = watchId != null;
   const a = driving ? 0 : nearestFrame(Math.max(trip.depart, Date.now()));
-  const end = driving ? Date.now() + (trip.dur - trip.cumT[curIdx]) * 1000 : trip.depart + trip.dur * 1000;
+  // while driving, loop the next 3 hours so you can see what's moving toward the road
+  const end = driving ? Date.now() + Math.min(3 * 3600, trip.dur - trip.cumT[curIdx]) * 1000 : trip.depart + trip.dur * 1000;
   const b = nearestFrame(end);
   return b > a ? [a, b] : [0, frames.length - 1];
 }
@@ -565,20 +568,22 @@ $('here').onclick = async () => {
 function msg(t, err){ $('msg').textContent = t; $('msg').classList.toggle('err', !!err); }
 
 /* ---------- weather classification (WMO codes) ---------- */
+// radar-style colours, like a TV weather map; dry road (clear or cloudy) is one plain colour
 const KINDS = {
-  clear: { c: '#cfe3f7', n: 'Clear' },
-  cloud: { c: '#7d8ca6', n: 'Cloudy' },
-  fog:   { c: '#b7a98f', n: 'Fog' },
-  lrain: { c: '#4da3ff', n: 'Light rain' },
+  clear: { c: '#e6e9ee', n: 'Dry' },
+  cloud: { c: '#e6e9ee', n: 'Dry, cloudy' },
+  fog:   { c: '#c9b38a', n: 'Fog' },
+  wind:  { c: '#f0a6c8', n: 'Strong wind' },
+  lrain: { c: '#2fbf55', n: 'Light rain' },
   rain:  { c: '#ffd23f', n: 'Rain' },
   hrain: { c: '#ff8a00', n: 'Heavy rain' },
-  snow:  { c: '#b9a6ff', n: 'Snow' },
-  hsnow: { c: '#e05cff', n: 'Heavy snow' },
-  ice:   { c: '#ff5cd6', n: 'Freezing rain / ice' },
+  snow:  { c: '#4da3ff', n: 'Snow' },
+  hsnow: { c: '#a06bff', n: 'Heavy snow' },
+  ice:   { c: '#ff4fd8', n: 'Freezing rain / ice' },
   storm: { c: '#ff2d55', n: 'Thunderstorms' },
   none:  { c: '#3a3a3a', n: 'Beyond forecast' }
 };
-if (!isDark()) { KINDS.clear.c = '#5a86b8'; KINDS.none.c = '#b8b6b0'; }
+if (!isDark()) { KINDS.clear.c = KINDS.cloud.c = '#4b5563'; KINDS.none.c = '#b8b6b0'; }
 function classify(h, i){
   if (!h || i == null) return { k: 'none', sev: 0 };
   const code = h.weather_code[i], p = h.precipitation[i] || 0, sn = h.snowfall[i] || 0, g = h.wind_gusts_10m[i] || 0;
@@ -594,7 +599,7 @@ function classify(h, i){
   else if (code === 45 || code === 48) { k = 'fog'; sev = 2; }
   else if (code === 2 || code === 3) { k = 'cloud'; sev = 1; }
   const wind = g >= 40;
-  if (wind) sev = Math.max(sev, 3);
+  if (wind) { sev = Math.max(sev, 3); if (k === 'clear' || k === 'cloud') k = 'wind'; }
   return { k, sev, temp: Math.round(h.temperature_2m[i]), prob: h.precipitation_probability?.[i], p, gust: Math.round(g), wind };
 }
 function hourIdx(h, ms){
@@ -721,10 +726,16 @@ function drawRoute(cs, fromK = 0){
   for (let k = fromK; k < cs.length - 1; k++) {
     const a = cs[k], b = cs[k + 1], worst = a.sev >= b.sev ? a : b;
     const seg = C.slice(trip.samples[k].idx, trip.samples[k + 1].idx + 1);
-    L.polyline(seg, { color: KINDS[worst.k].c, weight: 8, opacity: 1 })
+    L.polyline(seg, { color: KINDS[worst.k].c, weight: worst.sev >= 2 ? 9 : 7, opacity: 1 })
       .bindPopup(() => popupHtml(worst))
       .addTo(routeLayer);
   }
+  // label each weather stretch right on the map (the worst six, to keep it readable)
+  stretches(cs, fromK).filter(x => x.start.sev >= 2).sort((a, b) => b.start.sev - a.start.sev).slice(0, 6).forEach(x => {
+    const ll = C[Math.floor((x.start.s.idx + x.end.s.idx) / 2)];
+    L.tooltip({ permanent: true, direction: 'right', offset: [12, 0], className: 'wxtag', interactive: false })
+      .setLatLng(ll).setContent(`<i style="background:${KINDS[x.k].c}"></i>${esc(KINDS[x.k].n)} · ${esc(fmtT(new Date(x.start.eta)))}`).addTo(routeLayer);
+  });
 }
 function popupHtml(c){
   return `<b>${esc(KINDS[c.k].n)}${c.wind ? ' · gusty' : ''}</b><br>Mile ${mi(c.s.d)} · ${esc(fmtT(new Date(c.eta)))}` +
@@ -734,10 +745,10 @@ function popupHtml(c){
 function stretches(cs, fromK = 0){
   const out = [];
   for (let k = fromK; k < cs.length; k++) {
-    const c = cs[k], key = c.k + (c.wind ? 'w' : '');
+    const c = cs[k], key = c.k === 'cloud' ? 'clear' : c.k;
     const last = out[out.length - 1];
     if (last && last.key === key) { last.end = c; last.temps.push(c.temp); last.gust = Math.max(last.gust, c.gust || 0); last.prob = Math.max(last.prob, c.prob || 0); }
-    else out.push({ key, k: c.k, wind: c.wind, start: c, end: c, temps: [c.temp], gust: c.gust || 0, prob: c.prob || 0 });
+    else out.push({ key, k: key, wind: c.wind, start: c, end: c, temps: [c.temp], gust: c.gust || 0, prob: c.prob || 0 });
   }
   return out;
 }
@@ -785,47 +796,62 @@ function render(cs){
 }
 
 /* ---------- best departure ---------- */
-function score(baseMs){
+/* how much the weather slows or endangers a drive: only precipitation, fog, ice, storms and strong wind count, never clouds */
+const WEIGHT = { 0: 0, 1: 0, 2: 1, 3: 3, 4: 6, 5: 10 };
+function tripWeather(baseMs){
   const cs = conditions(baseMs, 0);
-  let sc = 0, missing = false;
+  let sc = 0, missing = false, worst = cs[0];
+  const byKind = {};
   for (let k = 0; k < cs.length - 1; k++) {
-    const c = cs[k].sev >= cs[k + 1].sev ? cs[k] : cs[k + 1];
-    if (c.k === 'none') missing = true;
-    sc += (c.sev ** 2) * (trip.samples[k + 1].t - trip.samples[k].t);
+    const a = cs[k], b = cs[k + 1], dt = trip.samples[k + 1].t - trip.samples[k].t;
+    if (a.k === 'none' || b.k === 'none') missing = true;
+    sc += (WEIGHT[a.sev] + WEIGHT[b.sev]) / 2 * dt;
+    for (const c of [a, b]) if (c.sev >= 2) byKind[c.k] = (byKind[c.k] || 0) + dt / 2;
+    if (a.sev > worst.sev) worst = a;
   }
-  return missing ? null : sc;
+  return { sc: missing ? null : sc, worst, byKind };
 }
-function roughTime(baseMs){
-  const cs = conditions(baseMs, 0);
-  let t = 0, worst = cs[0];
-  for (let k = 0; k < cs.length - 1; k++) {
-    const c = cs[k].sev >= cs[k + 1].sev ? cs[k] : cs[k + 1];
-    if (c.sev >= 3) t += trip.samples[k + 1].t - trip.samples[k].t;
-    if (c.sev > worst.sev) worst = c;
-  }
-  return { t, worst };
+function score(baseMs){ return tripWeather(baseMs).sc; }
+const RANK = ['storm', 'ice', 'hsnow', 'snow', 'hrain', 'rain', 'wind', 'lrain', 'fog'];
+const NAME = k => KINDS[k].n.toLowerCase();
+function weatherWords(byKind){
+  const parts = Object.entries(byKind).filter(([, t]) => t >= 300)
+    .sort((x, y) => RANK.indexOf(x[0]) - RANK.indexOf(y[0]) || y[1] - x[1]).slice(0, 3)
+    .map(([k, t]) => `${NAME(k)} for about ${fmtDur(Math.round(t / 900) * 900 || 900)}`);
+  if (!parts.length) return 'No rain, snow or storms expected.';
+  const txt = parts.join(', ');
+  return txt[0].toUpperCase() + txt.slice(1) + '.';
 }
 function renderBest(){
   const start = trip.plan0, opts = [];
-  for (let h = 0; h < 24; h++) { const ms = start + h * 3600000; opts.push({ h, ms, sc: score(ms), w: roughTime(ms).worst }); }
+  const full = trip.dur * 3;                 // a full bar = steady rain for the whole drive
+  const minor = trip.dur * 0.08;             // differences smaller than this aren't worth calling out
+  for (let h = 0; h < 24; h++) { const ms = start + h * 3600000; opts.push({ h, ms, ...tripWeather(ms) }); }
   const valid = opts.filter(o => o.sc != null);
   const sel = opts.reduce((a, b) => Math.abs(b.ms - trip.depart) < Math.abs(a.ms - trip.depart) ? b : a);
   if (valid.length < 2) { $('best').innerHTML = ''; $('bestL').innerHTML = ''; $('bestTxt').textContent = 'The forecast doesn\'t reach far enough to compare departure times.'; return; }
-  const max = Math.max(...valid.map(o => o.sc), 1);
   const best = valid.reduce((a, b) => (b.sc < a.sc - 1 ? b : a));
+  const spread = Math.max(...valid.map(o => o.sc)) - best.sc;
+  const showBest = spread > minor;
   trip.bestMs = best.ms;
-  $('best').innerHTML = opts.map(o => o.sc == null ? '<button disabled style="height:4%;background:var(--line)" aria-label="Beyond the forecast"></button>' :
-    `<button data-h="${o.h}" class="${o === best ? 'pick' : ''} ${o === sel ? 'sel' : ''}" style="height:${10 + 90 * o.sc / max}%;background:${o.sc ? KINDS[o.w.k].c : KINDS.clear.c}" aria-label="Leave at ${esc(fmtT(new Date(o.ms)))}"></button>`).join('');
+  $('best').innerHTML = opts.map(o => {
+    if (o.sc == null) return '<button disabled style="height:3%;background:var(--line)" aria-label="Beyond the forecast"></button>';
+    const f = Math.min(1, o.sc / full), h = o.sc < 60 ? 3 : 6 + 94 * f;
+    const col = o.worst.sev >= 2 ? KINDS[o.worst.k].c : 'var(--grip)';
+    return `<button data-h="${o.h}" class="${showBest && o === best ? 'pick' : ''} ${o === sel ? 'sel' : ''}" style="height:${h}%;background:${col}" aria-label="Leave at ${esc(fmtT(new Date(o.ms)))}: ${esc(weatherWords(o.byKind))}"></button>`;
+  }).join('');
   $('bestL').innerHTML = opts.map(o => `<span>${o.h % 4 === 0 ? esc(new Date(o.ms).toLocaleTimeString([], { hour: 'numeric' }).replace(':00', '').replace(' ', '')) : ''}</span>`).join('');
-  const r = roughTime(trip.depart), base = score(trip.plan0), cur = score(trip.depart);
+  const cur = sel.sc, base = opts[0].sc;
   let cmp = '';
-  if (trip.depart !== trip.plan0 && base != null && cur != null && base !== cur) {
-    const pct = base ? Math.round(Math.abs(1 - cur / base) * 100) : null;
-    cmp = cur < base ? `<span class="good">${pct}% less rough weather than leaving ${esc(fmtT(new Date(trip.plan0)))}</span>` : `<span class="bad">${base ? pct + '% more' : 'More'} rough weather than leaving ${esc(fmtT(new Date(trip.plan0)))}</span>`;
-  } else if (best !== sel && cur) cmp = `Leaving ${esc(fmtT(new Date(best.ms)))} would cut it ${Math.round((1 - best.sc / cur) * 100)}%.`;
+  if (cur != null && sel !== opts[0] && base != null) {
+    const diff = cur - base;
+    if (Math.abs(diff) <= minor) cmp = `About the same as leaving ${esc(fmtT(new Date(trip.plan0)))}.`;
+    else cmp = diff < 0 ? `<span class="good">Less rough weather than leaving ${esc(fmtT(new Date(trip.plan0)))}.</span>` : `<span class="bad">More rough weather than leaving ${esc(fmtT(new Date(trip.plan0)))}.</span>`;
+  } else if (showBest && best !== sel && cur != null && cur - best.sc > minor) cmp = `Leaving ${esc(fmtT(new Date(best.ms)))} would mean less rough weather.`;
+  else if (!showBest) cmp = 'Any of these times looks about the same.';
   $('bestTxt').innerHTML = `<b>Leave ${esc(fmtT(new Date(trip.depart)))} · arrive ${esc(fmtT(new Date(trip.depart + trip.dur * 1000)))}</b>` +
-    (cur == null ? 'The forecast doesn\'t cover this whole drive yet.' : r.t ? `About ${esc(fmtDur(r.t))} in rough weather. ` : 'No rough weather expected. ') + cmp +
-    '<br><span style="color:var(--mute)">Taller bars mean more rough weather. Tap one to try it on the map.</span>';
+    (cur == null ? 'The forecast doesn\'t cover this whole drive yet. ' : esc(weatherWords(sel.byKind)) + ' ') + cmp +
+    '<br><span style="color:var(--mute)">Bar height shows how much rain, snow or storms you\'d drive through. A full bar means rain the whole way. Tap a bar to try that time on the map.</span>';
   [...$('best').querySelectorAll('button[data-h]')].forEach(b => b.onclick = () => setDepart(start + +b.dataset.h * 3600000));
 }
 function setDepart(ms){
@@ -985,12 +1011,16 @@ function startDrive(){
   wake();
   watchId = navigator.geolocation.watchPosition(onFix, () => { $('ahead').innerHTML = 'Waiting for GPS…<small>Allow location access for drive mode</small>'; $('ahead').classList.add('show'); }, { enableHighAccuracy: true, maximumAge: 5000 });
   $('ahead').innerHTML = 'Finding your position…<small>Weather ahead appears once GPS locks on</small>'; $('ahead').classList.add('show');
+  $('player').classList.add('min');
+  if (radarOn) { fi = 0; setPlaying(true); }
 }
 function endDrive(){
   if (watchId != null) navigator.geolocation.clearWatch(watchId);
   watchId = null; lock?.release?.(); lock = null;
   document.body.classList.remove('driving');
   $('ahead').classList.remove('show');
+  $('player').classList.remove('min');
+  setPlaying(false); showFrame(0);
   setTimeout(() => map.invalidateSize(), 50);
   if (trip) { render(conditions(trip.depart, 0)); }
 }
