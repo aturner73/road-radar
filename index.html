@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Road Radar</title>
-<meta name="claude:search" content="A driving weather app that combines live and forecast (future) weather radar for the next 18 hours with road-trip route planning. Enter a start and destination to see the route colored by the forecast at the hour you will reach each stretch, a timeline slider that shows the forecast radar alongside where you will be at that time, a best-departure-time chart, and National Weather Service alerts. A dark, full-screen map with a drive mode that follows your GPS and warns about weather ahead, like a mix of a weather radar app and a navigation app.">
+<meta name="claude:search" content="A driving weather app that combines live and forecast (future) weather radar for the next 18 hours with road-trip route planning. Enter a start and destination to see the route colored by the forecast at the hour you will reach each stretch, a timeline slider that shows the forecast radar alongside where you will be at that time, a best-departure-time chart, National Weather Service alerts, and a full-screen view of just the map, radar and route. A dark, full-screen map with a drive mode that follows your GPS and warns about weather ahead, like a mix of a weather radar app and a navigation app.">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f0efeb">
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#000000">
@@ -107,8 +107,15 @@ body.driving #tbar{bottom:calc(76px + env(safe-area-inset-bottom))}
 .leaflet-control-attribution a{color:var(--ink)!important}
 .mapwrap{position:relative;height:100%}
 #toggle{display:none}
-body.driving #side{display:none}
-body.driving{grid-template-columns:minmax(0,1fr)}
+body.driving #side,body.full #side{display:none}
+body.driving,body.full{grid-template-columns:minmax(0,1fr)}
+#fullUi{left:max(12px,env(safe-area-inset-left));top:max(12px,env(safe-area-inset-top));flex-direction:column;align-items:flex-start}
+#fullUi button{background:var(--glass);border:1px solid var(--line)}
+#tripChip{display:none;max-width:min(70vw,360px)}
+#tripChip b{display:block;font-size:15px}
+#tripChip span{color:var(--mute);font-size:13px}
+body.full #tripChip.has{display:block}
+body.driving #fullUi{display:none}
 body.driving #driveBar,body.driving #ahead.show{display:flex}
 body.driving #ahead.show{display:block}
 body.driving #radarUi{top:auto;bottom:calc(170px + env(safe-area-inset-bottom));right:max(12px,env(safe-area-inset-right))}
@@ -123,7 +130,7 @@ body.driving .leaflet-bottom.leaflet-right .leaflet-control-zoom{display:none}
  #tSub{display:none}
  .leaflet-control-zoom{display:none}
  #toggle{display:block;width:44px;height:5px;min-height:5px;padding:0;margin:-8px auto 12px;background:var(--grip);border-radius:3px}
- body.driving{grid-template-rows:100%}
+ body.driving,body.full{grid-template-rows:100%}
 }
 @media (prefers-reduced-motion:reduce){.me svg{transition:none}}
 </style>
@@ -171,6 +178,10 @@ body.driving .leaflet-bottom.leaflet-right .leaflet-control-zoom{display:none}
 
 <div class="mapwrap">
  <div id="map"></div>
+ <div class="mapui" id="fullUi">
+  <button id="fullBtn" type="button">Full screen</button>
+  <div class="chip" id="tripChip"></div>
+ </div>
  <div class="mapui" id="radarUi">
   <button id="radarBtn" class="on" type="button">Radar on</button>
  </div>
@@ -191,7 +202,7 @@ body.driving .leaflet-bottom.leaflet-right .leaflet-control-zoom{display:none}
 <script>
 /* auto-update: home-screen apps keep an old copy of the page, so check for a newer version */
 {
-const APP_VERSION = '3';
+const APP_VERSION = '4';
 async function checkUpdate(){
   try {
     const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
@@ -645,6 +656,7 @@ function render(cs){
     jumpTo(x.start.eta);
   });
   drawRoute(cs);
+  updateTripChip();
   if (frames.length) showFrame(fi);
 }
 
@@ -784,7 +796,29 @@ async function updateAhead(){
   box.classList.add('show');
   if (frames.length) showFrame(fi);
 }
+/* ---------- full screen: just the map, radar and route ---------- */
+function setFull(on){
+  document.body.classList.toggle('full', on);
+  $('fullBtn').textContent = on ? 'Exit full screen' : 'Full screen';
+  const de = document.documentElement;
+  try {
+    if (on && !document.fullscreenElement) de.requestFullscreen?.().catch(() => {});
+    if (!on && document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+  } catch {}
+  setTimeout(() => { map.invalidateSize(); if (on && trip) map.fitBounds(L.latLngBounds(trip.coords), { padding: [70, 30] }); }, 80);
+}
+$('fullBtn').onclick = () => setFull(!document.body.classList.contains('full'));
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && document.body.classList.contains('full')) setFull(false); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.body.classList.contains('full')) setFull(false); });
+function updateTripChip(){
+  if (!trip) return;
+  const c = $('tripChip');
+  c.innerHTML = `<b>${esc(trip.from.label)} → ${esc(trip.to.label)}</b><span>${mi(trip.dist)} mi · ${esc(fmtDur(trip.dur))} · arrive ${esc(fmtT(new Date(trip.depart + trip.dur * 1000)))}</span>`;
+  c.classList.add('has');
+}
+
 function startDrive(){
+  if (document.body.classList.contains('full')) setFull(false);
   if (!trip) return;
   if (!navigator.geolocation) return msg('Location is not available in this browser.', true);
   document.body.classList.add('driving');
